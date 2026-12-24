@@ -74,3 +74,32 @@ export const directorRules = pgTable("director_rules", {
   confidenceScore: real("confidence_score").notNull().default(1.0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const projects = pgTable("projects", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  status: text("status").$type<"draft" | "in_review" | "approved" | "published">().notNull().default("draft"),
+  sceneGraphJson: jsonb("scene_graph_json").notNull().default({}),
+  sourceTrigger: text("source_trigger")
+    .$type<"manual" | "rss" | "notion" | "slack" | "webhook">()
+    .notNull()
+    .default("manual"),
+  externalId: text("external_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const projectVariants = pgTable("project_variants", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  projectId: uuid("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  variantLabel: text("variant_label").$type<"A" | "B" | "C">(),
+  format: text("format").$type<"9:16" | "16:9" | "carousel_4_5" | "thumbnail_16_9">().notNull(),
+  renderUrl: text("render_url"),
+  publishedPostUrl: text("published_post_url"),
+  isWinner: boolean("is_winner").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
