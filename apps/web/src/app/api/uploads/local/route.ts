@@ -41,8 +41,21 @@ export async function GET(req: NextRequest) {
   const stat = fs.statSync(target);
   const fileSize = stat.size;
   const ext = path.extname(target).toLowerCase();
-  const contentType =
-    ext === ".webm" ? "video/webm" : ext === ".mov" ? "video/quicktime" : "video/mp4";
+  const mimeMap: Record<string, string> = {
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".mp4": "video/mp4",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".pdf": "application/pdf",
+  };
+  const contentType = mimeMap[ext] ?? "application/octet-stream";
 
   const rangeHeader = req.headers.get("range");
   if (rangeHeader) {

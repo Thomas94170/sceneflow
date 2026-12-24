@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { MediaDropzone } from "@/components/MediaDropzone";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 
 interface CharacterItem {
@@ -233,25 +234,37 @@ export default function LibraryCharactersPage() {
           </>
         ) : (
           <>
-            <input
-              placeholder="Photo URL (.png / .jpg) — your portrait"
+            <MediaDropzone
+              workspaceId={selected?.workspaceId ?? ""}
+              userId={selected?.userId ?? ""}
+              purpose="photo"
+              accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+              label="Photo Portrait"
+              hint=".png, .jpg, .webp"
               value={realPhotoUrl}
-              onChange={(e) => setRealPhotoUrl(e.target.value)}
+              onUploaded={setRealPhotoUrl}
               required
-              style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
             />
-            <input
-              placeholder="Voice Reference URL (.mp3 / .wav) — optional"
+            <MediaDropzone
+              workspaceId={selected?.workspaceId ?? ""}
+              userId={selected?.userId ?? ""}
+              purpose="audio"
+              accept=".mp3,.wav,.m4a,.ogg,audio/mpeg,audio/wav,audio/mp4,audio/ogg"
+              label="Voice Reference Audio"
+              hint=".mp3, .wav, .m4a"
               value={realVoiceRefUrl}
-              onChange={(e) => setRealVoiceRefUrl(e.target.value)}
-              style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+              onUploaded={setRealVoiceRefUrl}
             />
-            <input
-              placeholder="Consent Verification Video/Doc URL (required)"
+            <MediaDropzone
+              workspaceId={selected?.workspaceId ?? ""}
+              userId={selected?.userId ?? ""}
+              purpose="consent"
+              accept=".mp4,.mov,.webm,.pdf,.png,.jpg,video/*,application/pdf,image/*"
+              label="Consent Verification (Video or Signed PDF)"
+              hint=".mp4, .mov, .pdf, .png"
               value={consentVerificationUrl}
-              onChange={(e) => setConsentVerificationUrl(e.target.value)}
+              onUploaded={setConsentVerificationUrl}
               required
-              style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
             />
           </>
         )}

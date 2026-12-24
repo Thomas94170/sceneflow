@@ -6,7 +6,12 @@ import { isValidUuid } from "./validation";
 
 export const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
 export const MAX_VIDEO_DURATION_SEC = 180; // 3 minutes
-const ALLOWED_EXTENSIONS = new Set(["mp4", "mov", "webm"]);
+const ALLOWED_EXTENSIONS_BY_PURPOSE: Record<"video" | "photo" | "audio" | "consent", Set<string>> = {
+  video: new Set(["mp4", "mov", "webm"]),
+  photo: new Set(["png", "jpg", "jpeg", "webp"]),
+  audio: new Set(["mp3", "wav", "m4a", "ogg"]),
+  consent: new Set(["mp4", "mov", "webm", "pdf", "png", "jpg", "jpeg"]),
+};
 
 export interface PresignDeps {
   db?: DrizzleDb;
@@ -21,6 +26,7 @@ export async function handlePresignUpload(req: Request, deps: PresignDeps = {}) 
     const body = (await req.json()) as {
       workspaceId?: string;
       userId?: string;
+      purpose?: "video" | "photo" | "audio" | "consent";
       fileName?: string;
       contentType?: string;
       fileSizeBytes?: number;
@@ -35,10 +41,12 @@ export async function handlePresignUpload(req: Request, deps: PresignDeps = {}) 
       );
     }
 
+    const purpose = body.purpose ?? "video";
+    const allowedSet = ALLOWED_EXTENSIONS_BY_PURPOSE[purpose] ?? ALLOWED_EXTENSIONS_BY_PURPOSE.video;
     const ext = body.fileName.trim().split(".").pop()?.toLowerCase() ?? "";
-    if (!ALLOWED_EXTENSIONS.has(ext)) {
+    if (!allowedSet.has(ext)) {
       return NextResponse.json(
-        { error: "Unsupported video format. Allowed: .mp4, .mov, .webm" },
+        { error: `Unsupported ${purpose} format. Allowed: ${Array.from(allowedSet).map((e) => `.${e}`).join(", ")}` },
         { status: 400 },
       );
     }

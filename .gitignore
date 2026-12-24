@@ -12,5 +12,6 @@ __pycache__/
 .venv/
 apps/web/cypress/screenshots/
 apps/web/cypress/videos/
+.sceneflow-uploads/
 .sceneflow-db/
 .sceneflow-uploads/
