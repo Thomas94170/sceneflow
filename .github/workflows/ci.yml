@@ -2,9 +2,9 @@ name: SceneFlow CI/CD
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, staging, develop]
   pull_request:
-    branches: [main]
+    branches: [main, staging]
 
 jobs:
   quality-and-tests:
@@ -32,7 +32,7 @@ jobs:
       - name: Typecheck workspace
         run: pnpm typecheck
 
-      - name: Run Jest unit tests
+      - name: Run Jest unit & integration tests
         run: pnpm test
 
       - name: Build web app
@@ -41,7 +41,8 @@ jobs:
       - name: Run Cypress E2E tests
         uses: cypress-io/github-action@v6
         with:
-          working-directory: apps/web
-          start: pnpm start
+          install: false
+          start: pnpm --filter @sceneflow/web start
+          command: pnpm --filter @sceneflow/web test:e2e
           wait-on: http://localhost:3000
           wait-on-timeout: 120
