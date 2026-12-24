@@ -1,0 +1,43 @@
+# SceneFlow — Product & Technical Specification
+
+## Problem Statement
+Creators, agencies, newsrooms, and B2B teams struggle to scale video production across languages and platforms. Existing AI video studios generate isolated clips without performance feedback: videos drop off in the first 3 seconds, lack verifiable source citations, require manual re-editing per aspect ratio, and offer no agency approval or automated ingestion pipeline.
+
+## Solution
+**SceneFlow** (*"AI Video Studio That Learns"*) is an English-first, multilingual AI video growth platform with zero fixed GPU cost at launch (serverless open-weight models behind a `ProviderRouter` ready for premium APIs):
+1. Consistent synthetic avatars (`Flux.1 + PuLID`) & multilingual TTS (`Fish Speech / CosyVoice2 / Kokoro`) with RTL support (`dir="rtl"`).
+2. Segmented Scene Graph (`intro` 0–3s vs `body`) enabling 1-click A/B hook rendering without re-rendering the full video.
+3. Retention curve overlaid on the timeline (YouTube OAuth + Vision AI screenshot import) feeding explicit, editable rules back into the `Director`.
+4. Automated fact-checking (`Brave Search API` + `pgvector` RAG) with toggleable on-screen citation overlays.
+5. Multi-repurposing (`9:16`, `16:9`, `4:5` carousel, `16:9` thumbnail), Frame.io-like review links with approval gates, and `Draft-first` RSS/Notion/Slack/Webhook ingestion.
+
+## User Stories
+1. As a new user, I want to sign up and pick a Playbook (`creator`, `agency`, `newsroom`, `business`), so that my workspace starts with the right defaults.
+2. As a creator, I want to generate a consistent synthetic character and multilingual voice, so that my brand looks and sounds identical across videos.
+3. As a growth marketer, I want to generate 3 intro hook variants (`A`, `B`, `C`) without re-rendering the body, so that I can A/B test cheaply and fast.
+4. As a user, I want to see my retention curve overlaid on the timeline and promote winning hooks into Director rules, so that future scripts perform better.
+5. As a newsroom editor, I want every claim checked against sources and overlaid as `Source: ...` on the video, so that my audience trusts the content.
+6. As an agency lead, I want clients to leave timecode-pinned comments on a shareable link and block publishing until `approved`, so that nothing goes live unverified.
+7. As an operator, I want RSS/Notion/Slack/Webhook triggers to create `draft` projects within a monthly render cap, so that costs never spiral out of control.
+
+## Implementation Decisions
+- **Monorepo**: TypeScript (`apps/web`, `apps/workers`, `packages/*`) + Python serverless GPU (`services/gpu-inference` on Modal/RunPod).
+- **Design System**: Clean Light Marketing (`/`, `/pricing`, `/review/[token]`) + Dark-First Studio (`/dashboard`, `/projects/[id]/*`, `/analytics`).
+- **GPU Cost Optimization**: Skip lip-sync GPU computation whenever `skipLipSyncOnFullBroll` is true on a segment.
+- **Draft-First Safety**: External triggers never auto-spend GPU credits beyond `auto_render_monthly_cap`.
+
+## Testing Decisions (Zero Regression Policy)
+Every ticket must ship with tests across all applicable layers, and CI (`GitHub Actions`) blocks merge on any failure:
+1. **Unit Tests (Jest)**: Pure domain logic (`timeline-schema`, `director`, `provider-router`, credit math, state transitions).
+2. **Integration & DB Blast-Radius Tests (Jest + Test DB)**:
+   - Every HTTP route handler (`POST`, `PATCH`, `PUT`, `DELETE`) is tested end-to-end against real Postgres/Supabase tables, asserting both the **direct table** and **adjacent coupled tables**.
+   - **Lifecycle Chains**:
+     - *Onboarding*: `POST /api/auth/signup` → `POST /api/workspaces` asserts rows in `workspaces` + `workspace_members` + default `director_rules`.
+     - *Project & Fact-Check*: `POST /api/projects` → `PATCH /api/projects/[id]` → `POST /api/projects/[id]/fact-check` asserts `projects` + `claims_citations` consistency.
+     - *Review & Publish Gate*: `POST /api/review/[token]/comments` → `POST /api/projects/[id]/publish` (must reject `409` if status != `approved`) → `PATCH /api/projects/[id]/approve` → `POST /api/projects/[id]/publish` (succeeds `200`, updates `projects.status` + `project_variants`).
+     - *Credits & Billing*: `POST /api/renders` decrements `workspaces.credit_balance` atomically and rolls back on worker failure; Stripe webhook handler is idempotent on duplicate event IDs.
+3. **End-to-End Tests (Cypress)**: Critical user journeys in real browser (`/` → `/dashboard`, studio navigation, review link commenting, A/B hooks lab).
+
+## Out of Scope (V1)
+- Real-time collaborative multi-cursor timeline editing (CRDT).
+- Custom LoRA fine-tuning UI for end users (handled via PuLID/IP-Adapter embeddings).
