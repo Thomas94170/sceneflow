@@ -37,12 +37,49 @@ export async function GET(req: NextRequest) {
   if (!target || !fs.existsSync(target)) {
     return NextResponse.json({ error: "File not found" }, { status: 404 });
   }
-  const data = fs.readFileSync(target);
+
+  const stat = fs.statSync(target);
+  const fileSize = stat.size;
   const ext = path.extname(target).toLowerCase();
   const contentType =
     ext === ".webm" ? "video/webm" : ext === ".mov" ? "video/quicktime" : "video/mp4";
+
+  const rangeHeader = req.headers.get("range");
+  if (rangeHeader) {
+    const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+    const start = match?.[1] ? Number(match[1]) : 0;
+    const end = match?.[2] ? Math.min(Number(match[2]), fileSize - 1) : fileSize - 1;
+    if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= fileSize) {
+      return new NextResponse(null, {
+        status: 416,
+        headers: { "Content-Range": `bytes */${fileSize}` },
+      });
+    }
+
+    const chunkSize = end - start + 1;
+    const fd = fs.openSync(target, "r");
+    const chunk = Buffer.alloc(chunkSize);
+    fs.readSync(fd, chunk, 0, chunkSize, start);
+    fs.closeSync(fd);
+
+    return new NextResponse(chunk, {
+      status: 206,
+      headers: {
+        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": String(chunkSize),
+        "Content-Type": contentType,
+      },
+    });
+  }
+
+  const data = fs.readFileSync(target);
   return new NextResponse(data, {
     status: 200,
-    headers: { "Content-Type": contentType, "Content-Length": String(data.length) },
+    headers: {
+      "Content-Type": contentType,
+      "Content-Length": String(fileSize),
+      "Accept-Ranges": "bytes",
+    },
   });
 }

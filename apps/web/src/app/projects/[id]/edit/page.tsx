@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { use, useEffect, useMemo, useState } from "react";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import { VideoUploadInput } from "@/components/VideoUploadInput";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 import type {
@@ -38,6 +38,7 @@ export default function ProjectStudioEditPage({
   const [sceneGraph, setSceneGraph] = useState<SceneGraph | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playheadMs, setPlayheadMs] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [renderMeta, setRenderMeta] = useState<{
@@ -98,6 +99,24 @@ export default function ProjectStudioEditPage({
       sceneGraph.segments[0]
     );
   }, [sceneGraph, playheadMs]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !activeSegment?.brollMediaUrl) return;
+    if (playing) {
+      void el.play().catch(() => {});
+    } else {
+      el.pause();
+      const targetSec =
+        Math.max(0, (playheadMs - activeSegment.startMs) / 1000) +
+        (activeSegment.startOffsetSec ?? 0);
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        el.currentTime = targetSec % el.duration;
+      } else {
+        el.currentTime = targetSec;
+      }
+    }
+  }, [playing, playheadMs, activeSegment]);
 
   const activeWord = useMemo(() => {
     if (!activeSegment) return "";
@@ -539,18 +558,20 @@ export default function ProjectStudioEditPage({
             >
               {activeSegment?.brollMediaUrl && (
                 <video
+                  ref={videoRef}
                   src={activeSegment.brollMediaUrl}
+                  preload="auto"
                   muted
                   loop
                   playsInline
-                  autoPlay={playing}
                   style={{
                     position: "absolute",
                     inset: 0,
                     width: "100%",
                     height: "100%",
                     objectFit: activeSegment.backgroundFit === "cover" ? "cover" : "contain",
-                    opacity: 0.75,
+                    opacity: 0.85,
+                    zIndex: 1,
                     pointerEvents: "none",
                   }}
                 />
