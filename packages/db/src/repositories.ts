@@ -628,3 +628,94 @@ export async function updateDirectorRule(
     .returning();
   return updated ?? null;
 }
+
+export async function reserveWorkspaceCredits(
+  db: DrizzleDb,
+  input: { workspaceId: string; creditCost: number; reason: string },
+) {
+  return db.transaction(async (tx) => {
+    const [debited] = await tx
+      .update(schema.workspaces)
+      .set({
+        creditBalance: sql`${schema.workspaces.creditBalance} - ${input.creditCost}`,
+      })
+      .where(
+        and(
+          eq(schema.workspaces.id, input.workspaceId),
+          gte(schema.workspaces.creditBalance, input.creditCost),
+        ),
+      )
+      .returning();
+
+    if (!debited) {
+      throw new Error("Insufficient credits");
+    }
+
+    await tx.insert(schema.creditLedger).values({
+      workspaceId: input.workspaceId,
+      delta: -input.creditCost,
+      reason: input.reason,
+    });
+
+    return debited;
+  });
+}
+
+export async function refundWorkspaceCredits(
+  db: DrizzleDb,
+  input: { workspaceId: string; creditCost: number; reason: string },
+) {
+  return db.transaction(async (tx) => {
+    const [refunded] = await tx
+      .update(schema.workspaces)
+      .set({
+        creditBalance: sql`${schema.workspaces.creditBalance} + ${input.creditCost}`,
+      })
+      .where(eq(schema.workspaces.id, input.workspaceId))
+      .returning();
+
+    await tx.insert(schema.creditLedger).values({
+      workspaceId: input.workspaceId,
+      delta: input.creditCost,
+      reason: input.reason,
+    });
+
+    return refunded ?? null;
+  });
+}
+
+export async function saveRepurposedVariants(
+  db: DrizzleDb,
+  input: {
+    projectId: string;
+    variants: Array<{
+      format: "16:9" | "carousel_4_5" | "thumbnail_16_9";
+      renderUrl: string;
+    }>;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const results = [];
+    for (const v of input.variants) {
+      await tx
+        .delete(schema.projectVariants)
+        .where(
+          and(
+            eq(schema.projectVariants.projectId, input.projectId),
+            eq(schema.projectVariants.format, v.format),
+          ),
+        );
+      const [inserted] = await tx
+        .insert(schema.projectVariants)
+        .values({
+          projectId: input.projectId,
+          variantLabel: "A",
+          format: v.format,
+          renderUrl: v.renderUrl,
+        })
+        .returning();
+      results.push(inserted);
+    }
+    return results;
+  });
+}
