@@ -1,4 +1,4 @@
-import { and, eq, gte, ilike, sql } from "drizzle-orm";
+import { and, eq, gte, ilike, ne, sql } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import * as schema from "./schema";
@@ -1071,4 +1071,78 @@ export async function deleteWorkspaceIntegration(
     )
     .returning();
   return deleted ?? null;
+}
+
+export async function findProjectByExternalId(
+  db: DrizzleDb,
+  workspaceId: string,
+  externalId: string,
+) {
+  const [row] = await db
+    .select()
+    .from(schema.projects)
+    .where(
+      and(
+        eq(schema.projects.workspaceId, workspaceId),
+        eq(schema.projects.externalId, externalId),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+export async function countAutoIngestedProjectsInWorkspace(
+  db: DrizzleDb,
+  workspaceId: string,
+): Promise<number> {
+  const rows = await db
+    .select({ id: schema.projects.id })
+    .from(schema.projects)
+    .where(
+      and(
+        eq(schema.projects.workspaceId, workspaceId),
+        ne(schema.projects.sourceTrigger, "manual"),
+      ),
+    );
+  return rows.length;
+}
+
+export async function createIngestedDraftProject(
+  db: DrizzleDb,
+  input: {
+    id?: string;
+    workspaceId: string;
+    title: string;
+    sceneGraphJson: Record<string, unknown>;
+    sourceTrigger: "rss" | "notion" | "slack" | "webhook";
+    externalId: string;
+  },
+) {
+  const existing = await findProjectByExternalId(db, input.workspaceId, input.externalId);
+  if (existing) {
+    return { project: existing, deduplicated: true };
+  }
+
+  return db.transaction(async (tx) => {
+    const [project] = await tx
+      .insert(schema.projects)
+      .values({
+        ...(input.id ? { id: input.id } : {}),
+        workspaceId: input.workspaceId,
+        title: input.title,
+        status: "draft",
+        sceneGraphJson: input.sceneGraphJson,
+        sourceTrigger: input.sourceTrigger,
+        externalId: input.externalId,
+      })
+      .returning();
+
+    await tx.insert(schema.projectVariants).values({
+      projectId: project.id,
+      variantLabel: "A",
+      format: "9:16",
+    });
+
+    return { project, deduplicated: false };
+  });
 }

@@ -134,6 +134,22 @@ export default function DashboardPage() {
           >
             Content Calendar →
           </Link>
+          <Link
+            href="/automations"
+            style={{
+              display: "inline-block",
+              background: "#18181b",
+              border: "1px solid #3f3f46",
+              color: "#fafafa",
+              padding: "9px 14px",
+              borderRadius: 8,
+              fontSize: 14,
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Automations &amp; RSS →
+          </Link>
         </div>
       </div>
     </div>
