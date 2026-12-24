@@ -183,3 +183,54 @@ export async function updateWorkspaceBrandKit(
     .returning();
   return updated ?? null;
 }
+
+export async function listDirectorRulesByWorkspace(db: DrizzleDb, workspaceId: string) {
+  return db
+    .select()
+    .from(schema.directorRules)
+    .where(eq(schema.directorRules.workspaceId, workspaceId));
+}
+
+export async function listProjectsByWorkspace(db: DrizzleDb, workspaceId: string) {
+  return db
+    .select()
+    .from(schema.projects)
+    .where(eq(schema.projects.workspaceId, workspaceId));
+}
+
+export async function createProjectWithInitialVariant(
+  db: DrizzleDb,
+  input: {
+    id?: string;
+    workspaceId: string;
+    title: string;
+    sceneGraphJson: Record<string, unknown>;
+    format: "9:16" | "16:9" | "carousel_4_5" | "thumbnail_16_9";
+    sourceTrigger?: "manual" | "rss" | "notion" | "slack" | "webhook";
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [project] = await tx
+      .insert(schema.projects)
+      .values({
+        ...(input.id ? { id: input.id } : {}),
+        workspaceId: input.workspaceId,
+        title: input.title,
+        status: "draft",
+        sceneGraphJson: input.sceneGraphJson,
+        sourceTrigger: input.sourceTrigger ?? "manual",
+      })
+      .returning();
+
+    const [variant] = await tx
+      .insert(schema.projectVariants)
+      .values({
+        projectId: project.id,
+        variantLabel: "A",
+        format: input.format,
+      })
+      .returning();
+
+    return { project, variant };
+  });
+}

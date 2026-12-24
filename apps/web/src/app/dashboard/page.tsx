@@ -25,6 +25,21 @@ export default function DashboardPage() {
         </p>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <Link
+            href="/projects/new"
+            style={{
+              display: "inline-block",
+              background: "#10b981",
+              color: "#09090b",
+              padding: "9px 14px",
+              borderRadius: 8,
+              fontSize: 14,
+              fontWeight: 700,
+              textDecoration: "none",
+            }}
+          >
+            + New Project (Brief Composer)
+          </Link>
+          <Link
             href="/library/characters"
             style={{
               display: "inline-block",
