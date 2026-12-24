@@ -114,3 +114,16 @@ export const creditLedger = pgTable("credit_ledger", {
   stripeEventId: text("stripe_event_id").unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const analyticsRetention = pgTable("analytics_retention", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  variantId: uuid("variant_id")
+    .notNull()
+    .references(() => projectVariants.id, { onDelete: "cascade" }),
+  platform: text("platform").$type<"youtube" | "tiktok" | "instagram" | "linkedin">().notNull(),
+  sourceType: text("source_type").$type<"oauth_api" | "screenshot_vision">().notNull(),
+  retentionCurveJson: jsonb("retention_curve_json").notNull().default([]),
+  views: integer("views").notNull().default(0),
+  avgWatchTimeSec: real("avg_watch_time_sec").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

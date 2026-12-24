@@ -70,6 +70,22 @@ export default function DashboardPage() {
           >
             Brand Kit &amp; C2PA →
           </Link>
+          <Link
+            href="/analytics"
+            style={{
+              display: "inline-block",
+              background: "#18181b",
+              border: "1px solid #3f3f46",
+              color: "#fafafa",
+              padding: "9px 14px",
+              borderRadius: 8,
+              fontSize: 14,
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Analytics &amp; Retention →
+          </Link>
         </div>
       </div>
     </div>
