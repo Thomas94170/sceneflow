@@ -986,3 +986,89 @@ export async function publishApprovedProject(
     return { project, variants };
   });
 }
+
+export type SocialProvider = "youtube" | "tiktok" | "instagram" | "linkedin";
+
+export async function listWorkspaceIntegrations(db: DrizzleDb, workspaceId: string) {
+  return db
+    .select({
+      id: schema.workspaceIntegrations.id,
+      workspaceId: schema.workspaceIntegrations.workspaceId,
+      provider: schema.workspaceIntegrations.provider,
+      externalAccountName: schema.workspaceIntegrations.externalAccountName,
+      createdAt: schema.workspaceIntegrations.createdAt,
+    })
+    .from(schema.workspaceIntegrations)
+    .where(eq(schema.workspaceIntegrations.workspaceId, workspaceId));
+}
+
+export async function getWorkspaceIntegrationSecret(
+  db: DrizzleDb,
+  workspaceId: string,
+  provider: SocialProvider,
+) {
+  const [row] = await db
+    .select()
+    .from(schema.workspaceIntegrations)
+    .where(
+      and(
+        eq(schema.workspaceIntegrations.workspaceId, workspaceId),
+        eq(schema.workspaceIntegrations.provider, provider),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+export async function upsertWorkspaceIntegration(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    provider: SocialProvider;
+    encryptedAccessToken: string;
+    encryptedRefreshToken?: string | null;
+    externalAccountName?: string | null;
+  },
+) {
+  const existing = await getWorkspaceIntegrationSecret(db, input.workspaceId, input.provider);
+  if (existing) {
+    const [updated] = await db
+      .update(schema.workspaceIntegrations)
+      .set({
+        encryptedAccessToken: input.encryptedAccessToken,
+        encryptedRefreshToken: input.encryptedRefreshToken ?? null,
+        externalAccountName: input.externalAccountName ?? null,
+      })
+      .where(eq(schema.workspaceIntegrations.id, existing.id))
+      .returning();
+    return updated;
+  }
+  const [created] = await db
+    .insert(schema.workspaceIntegrations)
+    .values({
+      workspaceId: input.workspaceId,
+      provider: input.provider,
+      encryptedAccessToken: input.encryptedAccessToken,
+      encryptedRefreshToken: input.encryptedRefreshToken ?? null,
+      externalAccountName: input.externalAccountName ?? null,
+    })
+    .returning();
+  return created;
+}
+
+export async function deleteWorkspaceIntegration(
+  db: DrizzleDb,
+  workspaceId: string,
+  provider: SocialProvider,
+) {
+  const [deleted] = await db
+    .delete(schema.workspaceIntegrations)
+    .where(
+      and(
+        eq(schema.workspaceIntegrations.workspaceId, workspaceId),
+        eq(schema.workspaceIntegrations.provider, provider),
+      ),
+    )
+    .returning();
+  return deleted ?? null;
+}

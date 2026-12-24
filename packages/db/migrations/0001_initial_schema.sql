@@ -131,6 +131,18 @@ CREATE TABLE IF NOT EXISTS credit_ledger (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 11. Workspace OAuth Integrations (Encrypted Tokens per Workspace)
+CREATE TABLE IF NOT EXISTS workspace_integrations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL CHECK (provider IN ('youtube', 'tiktok', 'instagram', 'linkedin')),
+  encrypted_access_token TEXT NOT NULL,
+  encrypted_refresh_token TEXT,
+  external_account_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (workspace_id, provider)
+);
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_workspace_members_workspace ON workspace_members(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_workspace_members_user ON workspace_members(user_id);
