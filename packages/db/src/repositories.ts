@@ -526,3 +526,105 @@ export async function recordAbHooksVariantsAndDeductCredits(
     return { workspace: debitedWorkspace, variants: insertedVariants };
   });
 }
+
+export interface RetentionPoint {
+  second: number;
+  retentionPct: number;
+}
+
+export async function insertAnalyticsRetention(
+  db: DrizzleDb,
+  input: {
+    variantId: string;
+    platform: "youtube" | "tiktok" | "instagram" | "linkedin";
+    sourceType: "oauth_api" | "screenshot_vision";
+    retentionCurveJson: RetentionPoint[];
+    views: number;
+    avgWatchTimeSec: number;
+  },
+) {
+  const [row] = await db
+    .insert(schema.analyticsRetention)
+    .values({
+      variantId: input.variantId,
+      platform: input.platform,
+      sourceType: input.sourceType,
+      retentionCurveJson: input.retentionCurveJson,
+      views: input.views,
+      avgWatchTimeSec: input.avgWatchTimeSec,
+    })
+    .returning();
+  return row;
+}
+
+export async function listAnalyticsRetentionByVariant(db: DrizzleDb, variantId: string) {
+  return db
+    .select()
+    .from(schema.analyticsRetention)
+    .where(eq(schema.analyticsRetention.variantId, variantId));
+}
+
+export async function promoteWinningVariantAndCreateRule(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    projectId: string;
+    variantId: string;
+    ruleText: string;
+  },
+) {
+  return db.transaction(async (tx) => {
+    await tx
+      .update(schema.projectVariants)
+      .set({ isWinner: false })
+      .where(eq(schema.projectVariants.projectId, input.projectId));
+
+    const [winner] = await tx
+      .update(schema.projectVariants)
+      .set({ isWinner: true })
+      .where(
+        and(
+          eq(schema.projectVariants.id, input.variantId),
+          eq(schema.projectVariants.projectId, input.projectId),
+        ),
+      )
+      .returning();
+
+    if (!winner) {
+      throw new Error("Variant not found for project");
+    }
+
+    const [rule] = await tx
+      .insert(schema.directorRules)
+      .values({
+        workspaceId: input.workspaceId,
+        source: "ab_test",
+        ruleText: input.ruleText,
+        isActive: true,
+        confidenceScore: 0.95,
+      })
+      .returning();
+
+    return { winner, rule };
+  });
+}
+
+export async function updateDirectorRule(
+  db: DrizzleDb,
+  input: { workspaceId: string; ruleId: string; ruleText?: string; isActive?: boolean },
+) {
+  const [updated] = await db
+    .update(schema.directorRules)
+    .set({
+      ...(input.ruleText !== undefined ? { ruleText: input.ruleText } : {}),
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+    })
+    .where(
+      and(
+        eq(schema.directorRules.id, input.ruleId),
+        eq(schema.directorRules.workspaceId, input.workspaceId),
+      ),
+    )
+    .returning();
+  return updated ?? null;
+}
