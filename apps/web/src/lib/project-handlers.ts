@@ -2,23 +2,30 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import {
   createProjectWithInitialVariant,
+  getProjectById,
   getWorkspaceById,
   isWorkspaceMember,
   listDirectorRulesByWorkspace,
   listProjectsByWorkspace,
+  listProjectVariants,
+  recordProjectRenderAndDeductCredits,
+  updateProjectSceneGraph,
   type DrizzleDb,
 } from "@sceneflow/db";
 import { compileSceneGraphFromBrief, type DirectorRule } from "@sceneflow/director";
+import type { ProviderRouter } from "@sceneflow/provider-router";
 import {
   SceneGraphSchema,
   type AspectRatio,
   type LanguageCode,
 } from "@sceneflow/timeline-schema";
+import { runSegmentedRenderJob } from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
 import { isValidHttpUrl, isValidUuid } from "./validation";
 
 interface ProjectDeps {
   db?: DrizzleDb;
+  router?: ProviderRouter;
 }
 
 function mapAspectRatioToVariantFormat(
@@ -160,5 +167,162 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       { error: err instanceof Error ? err.message : "Failed to create project" },
       { status: 400 },
     );
+  }
+}
+
+export async function handleGetProject(req: Request, projectId: string, deps: ProjectDeps = {}) {
+  try {
+    const url = new URL(req.url);
+    const workspaceId = url.searchParams.get("workspaceId");
+    const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
+
+    if (!isValidUuid(projectId) || !workspaceId || !userId || !isValidUuid(workspaceId)) {
+      return NextResponse.json(
+        { error: "Valid projectId, workspaceId, and userId are required" },
+        { status: 400 },
+      );
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const project = await getProjectById(db, projectId);
+    if (!project || project.workspaceId !== workspaceId) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const variants = await listProjectVariants(db, projectId);
+    return NextResponse.json({ project, variants }, { status: 200 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to fetch project" },
+      { status: 500 },
+    );
+  }
+}
+
+export async function handleUpdateProject(req: Request, projectId: string, deps: ProjectDeps = {}) {
+  try {
+    const body = (await req.json()) as {
+      workspaceId?: string;
+      userId?: string;
+      sceneGraph?: unknown;
+    };
+    const userId = body.userId ?? req.headers.get("x-user-id");
+
+    if (!isValidUuid(projectId) || !body.workspaceId || !userId || !isValidUuid(body.workspaceId)) {
+      return NextResponse.json(
+        { error: "Valid projectId, workspaceId, and userId are required" },
+        { status: 400 },
+      );
+    }
+
+    const parsed = SceneGraphSchema.safeParse(body.sceneGraph);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid SceneGraph payload", details: parsed.error.flatten() },
+        { status: 400 },
+      );
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const existing = await getProjectById(db, projectId);
+    if (!existing || existing.workspaceId !== body.workspaceId) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const updated = await updateProjectSceneGraph(
+      db,
+      projectId,
+      parsed.data as unknown as Record<string, unknown>,
+    );
+    return NextResponse.json({ project: updated, sceneGraph: parsed.data }, { status: 200 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update project" },
+      { status: 400 },
+    );
+  }
+}
+
+export async function handleRenderProject(req: Request, projectId: string, deps: ProjectDeps = {}) {
+  try {
+    const body = (await req.json()) as {
+      workspaceId?: string;
+      userId?: string;
+      sceneGraph?: unknown;
+    };
+    const userId = body.userId ?? req.headers.get("x-user-id");
+
+    if (!isValidUuid(projectId) || !body.workspaceId || !userId || !isValidUuid(body.workspaceId)) {
+      return NextResponse.json(
+        { error: "Valid projectId, workspaceId, and userId are required" },
+        { status: 400 },
+      );
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const project = await getProjectById(db, projectId);
+    if (!project || project.workspaceId !== body.workspaceId) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const rawGraph = body.sceneGraph ?? project.sceneGraphJson;
+    const parsed = SceneGraphSchema.safeParse(rawGraph);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid SceneGraph on project", details: parsed.error.flatten() },
+        { status: 400 },
+      );
+    }
+
+    const workspace = await getWorkspaceById(db, body.workspaceId);
+    const creditCost = 1;
+    if (!workspace || workspace.creditBalance < creditCost) {
+      return NextResponse.json({ error: "Insufficient credits" }, { status: 402 });
+    }
+
+    const renderResult = await runSegmentedRenderJob({
+      sceneGraph: parsed.data,
+      router: deps.router,
+    });
+
+    const recorded = await recordProjectRenderAndDeductCredits(db, {
+      workspaceId: body.workspaceId,
+      projectId,
+      renderUrl: renderResult.renderUrl,
+      sceneGraphJson: renderResult.updatedSceneGraph as unknown as Record<string, unknown>,
+      creditCost,
+    });
+
+    return NextResponse.json(
+      {
+        project: recorded.project,
+        variant: recorded.variant,
+        renderUrl: renderResult.renderUrl,
+        avatarCallsMade: renderResult.avatarCallsMade,
+        lipSyncSkippedCount: renderResult.lipSyncSkippedCount,
+        creditBalance: recorded.workspace.creditBalance,
+        sceneGraph: renderResult.updatedSceneGraph,
+      },
+      { status: 200 },
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Render failed";
+    const status = message === "Insufficient credits" ? 402 : 400;
+    return NextResponse.json({ error: message }, { status });
   }
 }

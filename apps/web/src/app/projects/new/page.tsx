@@ -267,6 +267,22 @@ export default function NewProjectPage() {
                 {result.project.status} · Variant {result.variant.variantLabel} ({result.variant.format})
               </span>
             </div>
+            <Link
+              href={`/projects/${encodeURIComponent(result.project.id)}/edit`}
+              style={{
+                display: "inline-block",
+                textAlign: "center",
+                background: "#10b981",
+                color: "#09090b",
+                padding: "9px 14px",
+                borderRadius: 8,
+                fontSize: 13,
+                fontWeight: 700,
+                textDecoration: "none",
+              }}
+            >
+              Open in Studio →
+            </Link>
 
             <div style={{ display: "grid", gap: 8 }}>
               {result.sceneGraph.segments.map((seg) => (
@@ -337,17 +353,30 @@ export default function NewProjectPage() {
                     {p.sceneGraphJson?.segments?.length ?? 0} segments
                   </div>
                 </div>
-                <span
-                  style={{
-                    fontSize: 11,
-                    padding: "3px 8px",
-                    borderRadius: 999,
-                    background: "#27272a",
-                    color: "#d4d4d8",
-                  }}
-                >
-                  {p.status}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: "3px 8px",
+                      borderRadius: 999,
+                      background: "#27272a",
+                      color: "#d4d4d8",
+                    }}
+                  >
+                    {p.status}
+                  </span>
+                  <Link
+                    href={`/projects/${encodeURIComponent(p.id)}/edit`}
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: "#818cf8",
+                      textDecoration: "none",
+                    }}
+                  >
+                    Open in Studio →
+                  </Link>
+                </div>
               </div>
             ))}
           </div>
