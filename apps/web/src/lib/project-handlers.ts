@@ -16,7 +16,14 @@ import {
   type DrizzleDb,
 } from "@sceneflow/db";
 import { compileSceneGraphFromBrief, type DirectorRule } from "@sceneflow/director";
-import type { ProviderRouter } from "@sceneflow/provider-router";
+import {
+  PlanUpgradeRequiredError,
+  resolvePlanExecutionPolicy,
+  type AvatarEngine,
+  type ProviderRouter,
+  type VoiceEngine,
+  type WorkspaceByokKeys,
+} from "@sceneflow/provider-router";
 import type { RepurposeFormat } from "@sceneflow/remotion-templates";
 import {
   SceneGraphSchema,
@@ -345,13 +352,15 @@ export async function handleUpdateProject(req: Request, projectId: string, deps:
 export async function handleRenderProject(req: Request, projectId: string, deps: ProjectDeps = {}) {
   let idempotencyCacheKey: string | null = null;
   let reservedWorkspaceId: string | null = null;
-  const creditCost = 1;
+  let creditCost = 1;
 
   try {
     const body = (await req.json()) as {
       workspaceId?: string;
       userId?: string;
       idempotencyKey?: string;
+      voiceEngine?: VoiceEngine;
+      avatarEngine?: AvatarEngine;
       sceneGraph?: unknown;
     };
     const userId = body.userId ?? req.headers.get("x-user-id");
@@ -388,6 +397,29 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
+    const workspace = await getWorkspaceById(db, body.workspaceId);
+    if (!workspace) {
+      if (idempotencyCacheKey) renderIdempotencyCache.delete(idempotencyCacheKey);
+      return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
+    }
+
+    let policy;
+    try {
+      policy = resolvePlanExecutionPolicy({
+        planTier: workspace.planTier,
+        requestedVoiceEngine: body.voiceEngine,
+        requestedAvatarEngine: body.avatarEngine,
+        byokKeys: workspace.byokKeysJson as WorkspaceByokKeys,
+      });
+    } catch (planErr) {
+      if (idempotencyCacheKey) renderIdempotencyCache.delete(idempotencyCacheKey);
+      if (planErr instanceof PlanUpgradeRequiredError) {
+        return NextResponse.json({ error: planErr.message }, { status: 403 });
+      }
+      throw planErr;
+    }
+    creditCost = policy.creditMultiplier;
+
     const project = await getProjectById(db, projectId);
     if (!project || project.workspaceId !== body.workspaceId) {
       if (idempotencyCacheKey) renderIdempotencyCache.delete(idempotencyCacheKey);
@@ -420,6 +452,7 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
     try {
       renderResult = await runSegmentedRenderJob({
         sceneGraph: parsed.data,
+        tier: policy.avatarTier,
         router: deps.router,
         checkpoint,
         retryBackoffMs: deps.retryBackoffMs ?? 0,

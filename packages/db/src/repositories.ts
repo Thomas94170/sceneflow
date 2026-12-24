@@ -1161,6 +1161,7 @@ export async function applyStripeSubscriptionCreditsIdempotent(
     creditsToAdd: number;
     stripeEventId: string;
     reason: string;
+    planTier?: "starter" | "growth" | "agency";
   },
 ) {
   return db.transaction(async (tx) => {
@@ -1190,6 +1191,7 @@ export async function applyStripeSubscriptionCreditsIdempotent(
       .update(schema.workspaces)
       .set({
         creditBalance: sql`${schema.workspaces.creditBalance} + ${input.creditsToAdd}`,
+        ...(input.planTier ? { planTier: input.planTier } : {}),
       })
       .where(eq(schema.workspaces.id, input.workspaceId))
       .returning();

@@ -2,7 +2,7 @@
 
 **Module:** Production Infrastructure & Provider Switch
 **Blocked by:** 04, 07, 15
-**Status:** ready-for-agent
+**Status:** done
 
 **What to build:**
 Replace the local/in-memory stubs in `@sceneflow/provider-router`, `@sceneflow/director`, and `apps/web/src/lib/storage.ts` with real HTTP/SDK adapters for:
@@ -13,7 +13,7 @@ Replace the local/in-memory stubs in `@sceneflow/provider-router`, `@sceneflow/d
 - **Cloudflare R2** (`S3Client` upload, presigned URLs, and `StorageCleaner.deleteObject` cleanup)
 
 **Acceptance criteria:**
-- [ ] All adapters implement strict timeouts, `withBoundedRetry` (`maxAttempts = 3` on transient `429`/`5xx`/timeout only, `0` retries on `4xx`), and step-level checkpoint compatibility.
-- [ ] `ProviderRouter` enforces plan gating (`Starter` = open-source only; `Growth`/`Agency` = ElevenLabs + HeyGen with `2x` credit multiplier; `Agency` = optional BYOK keys).
-- [ ] Rate limiting (`429`) and `idempotencyKey` enforced on all provider-calling endpoints.
-- [ ] Unit/integration tests with mocked HTTP transport verify retry bounds, `4xx` non-retry, R2 cleanup on failure, and `2x` HeyGen credit deduction.
+- [x] All adapters implement strict timeouts, `withBoundedRetry` (`maxAttempts = 3` on transient `429`/`5xx`/timeout only, `0` retries on `4xx`), and step-level checkpoint compatibility.
+- [x] `ProviderRouter` enforces plan gating (`Starter` = open-source only; `Growth`/`Agency` = ElevenLabs + HeyGen with `2x` credit multiplier; `Agency` = optional BYOK keys).
+- [x] Rate limiting (`429`) and `idempotencyKey` enforced on all provider-calling endpoints.
+- [x] Unit/integration tests with mocked HTTP transport verify retry bounds, `4xx` non-retry, R2 cleanup on failure, and `2x` HeyGen credit deduction.

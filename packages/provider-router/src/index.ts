@@ -165,17 +165,23 @@ export class BraveSearchProvider implements SearchProvider {
   }
 }
 
+import {
+  HttpElevenLabsVoiceProvider,
+  HttpHeyGenAvatarProvider,
+  HttpModalAvatarProvider,
+  HttpModalCharacterImageProvider,
+  HttpModalVoiceProvider,
+} from "./adapters";
+
+export * from "./http-retry";
+export * from "./adapters";
+export * from "./plan-policy";
+
 export function createDefaultProviderRouter(): ProviderRouter {
   return new ProviderRouter(
-    [new ServerlessMultilingualVoiceProvider(), new ElevenLabsVoiceProvider()],
-    [
-      {
-        id: "echomimic-hallo2-serverless",
-        tier: "open_source",
-        renderTalkingHead: async () => ({ videoUrl: `https://r2.sceneflow.local/video/${Date.now()}.mp4` }),
-      },
-    ],
+    [new HttpModalVoiceProvider(), new HttpElevenLabsVoiceProvider()],
+    [new HttpModalAvatarProvider(), new HttpHeyGenAvatarProvider()],
     [new BraveSearchProvider()],
-    [new ServerlessFluxPulidProvider()],
+    [new HttpModalCharacterImageProvider()],
   );
 }

@@ -277,6 +277,7 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
       creditsToAdd,
       stripeEventId: event.id,
       reason: `stripe:${event.type}:${plan}`,
+      planTier: plan,
     });
 
     const customerEmail = obj.customerEmail ?? obj.customer_details?.email ?? undefined;
