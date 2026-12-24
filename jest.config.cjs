@@ -10,6 +10,7 @@ module.exports = {
     "^@sceneflow/director$": "<rootDir>/packages/director/src/index.ts",
     "^@sceneflow/remotion-templates$": "<rootDir>/packages/remotion-templates/src/index.ts",
     "^@sceneflow/db$": "<rootDir>/packages/db/src/index.ts",
+    "^@/(.*)$": "<rootDir>/apps/web/src/$1",
   },
   transform: {
     "^.+\\.tsx?$": [

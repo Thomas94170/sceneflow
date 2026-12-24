@@ -25,10 +25,28 @@ export interface DbClient {
 }
 
 export function getInitialSchemaSql(): string {
-  const migrationPath = path.resolve(__dirname, "../migrations/0001_initial_schema.sql");
-  return fs.readFileSync(migrationPath, "utf8");
+  const candidates = [
+    path.resolve(__dirname, "../migrations"),
+    path.resolve(process.cwd(), "packages/db/migrations"),
+    path.resolve(process.cwd(), "../../packages/db/migrations"),
+  ];
+  const migrationsDir = candidates.find((dir) => fs.existsSync(dir));
+  if (!migrationsDir) {
+    throw new Error(`Migrations directory not found. Tried: ${candidates.join(", ")}`);
+  }
+  const files = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  return files.map((f) => fs.readFileSync(path.join(migrationsDir, f), "utf8")).join("\n");
 }
 
 export async function runMigrations(db: DbClient): Promise<void> {
   await db.exec(getInitialSchemaSql());
 }
+
+export * as schema from "./schema";
+export * from "./repositories";
+export { eq } from "drizzle-orm";
+export { PGlite } from "@electric-sql/pglite";
+export { vector } from "@electric-sql/pglite/vector";

@@ -1,0 +1,63 @@
+import {
+  boolean,
+  integer,
+  jsonb,
+  pgTable,
+  real,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+export const users = pgTable("users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const authTokens = pgTable("auth_tokens", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  purpose: text("purpose").$type<"verify_email" | "reset_password">().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const workspaces = pgTable("workspaces", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  playbookType: text("playbook_type").$type<"creator" | "agency" | "newsroom" | "business">().notNull(),
+  brandKitJson: jsonb("brand_kit_json").notNull().default({}),
+  creditBalance: integer("credit_balance").notNull().default(0),
+  autoRenderMonthlyCap: integer("auto_render_monthly_cap").notNull().default(10),
+  c2paEnabled: boolean("c2pa_enabled").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const workspaceMembers = pgTable("workspace_members", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  role: text("role").$type<"admin" | "creator" | "reviewer" | "client">().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const directorRules = pgTable("director_rules", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  source: text("source").$type<"manual" | "ab_test" | "retention_audit">().notNull(),
+  ruleText: text("rule_text").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  confidenceScore: real("confidence_score").notNull().default(1.0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

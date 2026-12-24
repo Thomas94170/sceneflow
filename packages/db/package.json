@@ -8,8 +8,11 @@
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
-  "devDependencies": {
+  "dependencies": {
     "@electric-sql/pglite": "^0.2.15",
+    "drizzle-orm": "^0.38.4"
+  },
+  "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2"
   }

@@ -22,11 +22,11 @@ export default function LandingPage() {
           <a href="#faq" style={{ color: "inherit", textDecoration: "none" }}>FAQ</a>
         </nav>
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-          <Link href="/dashboard" style={{ fontSize: 14, color: "#09090b", textDecoration: "none" }}>
+          <Link href="/login" style={{ fontSize: 14, color: "#09090b", textDecoration: "none" }}>
             Sign In
           </Link>
           <Link
-            href="/dashboard"
+            href="/signup"
             style={{
               fontSize: 14,
               fontWeight: 600,
@@ -83,7 +83,7 @@ export default function LandingPage() {
 
         <div style={{ display: "flex", gap: 12, justifyContent: "center", marginBottom: 18 }}>
           <Link
-            href="/dashboard"
+            href="/signup"
             style={{
               background: "#09090b",
               color: "#ffffff",
