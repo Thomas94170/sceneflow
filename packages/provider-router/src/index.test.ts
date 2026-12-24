@@ -1,4 +1,4 @@
-import { ProviderRouter, type VoiceProvider, type AvatarProvider, type SearchProvider } from "./index";
+import { createDefaultProviderRouter, ProviderRouter, type VoiceProvider, type AvatarProvider, type SearchProvider } from "./index";
 
 const mockVoiceOS: VoiceProvider = {
   id: "kokoro",
@@ -33,5 +33,17 @@ describe("ProviderRouter", () => {
 
   it("falls back to available provider if preferred tier is not registered", () => {
     expect(router.getAvatarProvider("premium").id).toBe("echomimic");
+  });
+
+  it("provides Flux+PuLID and multilingual voice providers in createDefaultProviderRouter", async () => {
+    const defaultRouter = createDefaultProviderRouter();
+    expect(defaultRouter.getVoiceProvider("open_source").id).toBe("kokoro-fish-cosyvoice2");
+    expect(defaultRouter.getVoiceProvider("premium").id).toBe("elevenlabs");
+
+    const sheet = await defaultRouter
+      .getCharacterImageProvider("open_source")
+      .generateCharacterSheet({ prompt: "News anchor" });
+    expect(sheet.baseImageUrl).toContain("characters/");
+    expect(sheet.pulidEmbeddingRef).toContain("pulid_");
   });
 });

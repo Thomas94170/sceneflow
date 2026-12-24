@@ -20,9 +20,24 @@ export default function DashboardPage() {
           padding: 24,
         }}
       >
-        <p style={{ color: "#e4e4e7", fontSize: 15 }}>
+        <p style={{ color: "#e4e4e7", fontSize: 15, marginBottom: 16 }}>
           Ready for Phase 1 implementation: Library Characters (Flux+PuLID), Voice Router, and Remotion 9:16 Timeline.
         </p>
+        <Link
+          href="/library/characters"
+          style={{
+            display: "inline-block",
+            background: "#6366f1",
+            color: "#ffffff",
+            padding: "9px 14px",
+            borderRadius: 8,
+            fontSize: 14,
+            fontWeight: 600,
+            textDecoration: "none",
+          }}
+        >
+          Open Library Characters →
+        </Link>
       </div>
     </div>
   );
