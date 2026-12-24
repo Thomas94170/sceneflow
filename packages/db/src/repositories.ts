@@ -719,3 +719,111 @@ export async function saveRepurposedVariants(
     return results;
   });
 }
+
+export async function listClaimsByProject(db: DrizzleDb, projectId: string) {
+  return db
+    .select()
+    .from(schema.claimsCitations)
+    .where(eq(schema.claimsCitations.projectId, projectId));
+}
+
+export async function replaceProjectClaimsAndSyncSceneGraph(
+  db: DrizzleDb,
+  input: {
+    projectId: string;
+    claims: Array<{
+      id?: string;
+      claimText: string;
+      sourceUrl: string | null;
+      verificationStatus: "verified" | "unverified";
+      overlayEnabled: boolean;
+      timecodeStartMs: number;
+      timecodeEndMs: number;
+    }>;
+    sceneGraphJson: Record<string, unknown>;
+  },
+) {
+  return db.transaction(async (tx) => {
+    await tx
+      .delete(schema.claimsCitations)
+      .where(eq(schema.claimsCitations.projectId, input.projectId));
+
+    const insertedClaims =
+      input.claims.length > 0
+        ? await tx
+            .insert(schema.claimsCitations)
+            .values(
+              input.claims.map((c) => ({
+                ...(c.id ? { id: c.id } : {}),
+                projectId: input.projectId,
+                claimText: c.claimText,
+                sourceUrl: c.sourceUrl,
+                verificationStatus: c.verificationStatus,
+                overlayEnabled: c.overlayEnabled,
+                timecodeStartMs: c.timecodeStartMs,
+                timecodeEndMs: c.timecodeEndMs,
+              })),
+            )
+            .returning()
+        : [];
+
+    const [updatedProject] = await tx
+      .update(schema.projects)
+      .set({ sceneGraphJson: input.sceneGraphJson })
+      .where(eq(schema.projects.id, input.projectId))
+      .returning();
+
+    return { claims: insertedClaims, project: updatedProject };
+  });
+}
+
+export async function toggleCitationOverlayAndSyncSceneGraph(
+  db: DrizzleDb,
+  input: {
+    projectId: string;
+    citationId: string;
+    overlayEnabled: boolean;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [updatedCitation] = await tx
+      .update(schema.claimsCitations)
+      .set({ overlayEnabled: input.overlayEnabled })
+      .where(
+        and(
+          eq(schema.claimsCitations.id, input.citationId),
+          eq(schema.claimsCitations.projectId, input.projectId),
+        ),
+      )
+      .returning();
+
+    if (!updatedCitation) {
+      return null;
+    }
+
+    const [project] = await tx
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.id, input.projectId))
+      .limit(1);
+
+    if (project) {
+      const graph = (project.sceneGraphJson ?? {}) as {
+        segments?: Array<{ citations?: Array<{ id: string; enabled?: boolean }> }>;
+      };
+      const updatedSegments = (graph.segments ?? []).map((seg) => ({
+        ...seg,
+        citations: (seg.citations ?? []).map((cit) =>
+          cit.id === input.citationId ? { ...cit, enabled: input.overlayEnabled } : cit,
+        ),
+      }));
+
+      await tx
+        .update(schema.projects)
+        .set({ sceneGraphJson: { ...graph, segments: updatedSegments } })
+        .where(eq(schema.projects.id, input.projectId));
+    }
+
+    return updatedCitation;
+  });
+}

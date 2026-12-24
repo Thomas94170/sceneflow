@@ -127,3 +127,20 @@ export const analyticsRetention = pgTable("analytics_retention", {
   avgWatchTimeSec: real("avg_watch_time_sec").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const claimsCitations = pgTable("claims_citations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  projectId: uuid("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  claimText: text("claim_text").notNull(),
+  sourceUrl: text("source_url"),
+  verificationStatus: text("verification_status")
+    .$type<"verified" | "unverified">()
+    .notNull()
+    .default("unverified"),
+  overlayEnabled: boolean("overlay_enabled").notNull().default(true),
+  timecodeStartMs: integer("timecode_start_ms").notNull().default(0),
+  timecodeEndMs: integer("timecode_end_ms").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
