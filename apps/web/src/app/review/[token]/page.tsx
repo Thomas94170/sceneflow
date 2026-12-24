@@ -95,7 +95,7 @@ export default function ExternalReviewPage({
     }
   }
 
-  async function onApprove() {
+  async function onApprovalAction(action: "approve" | "revoke") {
     if (!project || approving) return;
     setApproving(true);
     setError(null);
@@ -105,18 +105,23 @@ export default function ExternalReviewPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           reviewToken: token,
-          idempotencyKey: `approve-${project.id}`,
+          action,
+          idempotencyKey: `${action}-${project.id}-${Date.now()}`,
         }),
       });
       const data = (await res.json()) as { project?: ReviewProject; error?: string };
       if (!res.ok || !data.project) {
-        setError(data.error ?? "Approval failed");
+        setError(data.error ?? "Approval update failed");
         return;
       }
       setProject(data.project);
-      setStatusMsg("Project approved! Publishing gate unlocked.");
+      setStatusMsg(
+        action === "revoke"
+          ? "Approval cancelled — project returned to review."
+          : "Project approved! Publishing gate unlocked.",
+      );
     } catch {
-      setError("Network error approving project.");
+      setError("Network error updating approval.");
     } finally {
       setApproving(false);
     }
@@ -150,27 +155,48 @@ export default function ExternalReviewPage({
             </p>
           </div>
           {project && (
-            <button
-              type="button"
-              disabled={approving || project.status === "approved" || project.status === "published"}
-              data-testid="approve-video-btn"
-              onClick={onApprove}
-              style={{
-                background: project.status === "approved" ? "#10b981" : "#09090b",
-                color: "#ffffff",
-                padding: "10px 18px",
-                borderRadius: 8,
-                fontWeight: 700,
-                border: "none",
-                cursor: approving ? "not-allowed" : "pointer",
-              }}
-            >
-              {project.status === "approved"
-                ? "Approved ✓"
-                : approving
-                  ? "Approving..."
-                  : "Approve Video"}
-            </button>
+            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+              <button
+                type="button"
+                disabled={approving || project.status === "approved" || project.status === "published"}
+                data-testid="approve-video-btn"
+                onClick={() => void onApprovalAction("approve")}
+                style={{
+                  background: project.status === "approved" ? "#10b981" : "#09090b",
+                  color: "#ffffff",
+                  padding: "10px 18px",
+                  borderRadius: 8,
+                  fontWeight: 700,
+                  border: "none",
+                  cursor: approving ? "not-allowed" : "pointer",
+                }}
+              >
+                {project.status === "approved"
+                  ? "Approved ✓"
+                  : approving
+                    ? "Updating..."
+                    : "Approve Video"}
+              </button>
+              {project.status === "approved" && (
+                <button
+                  type="button"
+                  disabled={approving}
+                  data-testid="revoke-approval-btn"
+                  onClick={() => void onApprovalAction("revoke")}
+                  style={{
+                    background: "#ffffff",
+                    color: "#be123c",
+                    padding: "10px 14px",
+                    borderRadius: 8,
+                    fontWeight: 600,
+                    border: "1px solid #fecdd3",
+                    cursor: approving ? "not-allowed" : "pointer",
+                  }}
+                >
+                  Cancel Approval
+                </button>
+              )}
+            </div>
           )}
         </header>
 

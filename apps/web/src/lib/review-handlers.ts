@@ -231,15 +231,17 @@ export async function handleApproveProject(
       workspaceId?: string;
       userId?: string;
       reviewToken?: string;
+      action?: "approve" | "revoke";
       idempotencyKey?: string;
     };
     const userId = body.userId ?? req.headers.get("x-user-id");
+    const action = body.action === "revoke" ? "revoke" : "approve";
 
     if (!isValidUuid(projectId)) {
       return NextResponse.json({ error: "Valid projectId is required" }, { status: 400 });
     }
 
-    const idemKey = body.idempotencyKey ? `approve:${projectId}:${body.idempotencyKey}` : null;
+    const idemKey = body.idempotencyKey ? `${action}:${projectId}:${body.idempotencyKey}` : null;
     if (idemKey && reviewIdempotencyCache.has(idemKey)) {
       return NextResponse.json(
         { ...(reviewIdempotencyCache.get(idemKey) as Record<string, unknown>), deduplicated: true },
@@ -277,7 +279,15 @@ export async function handleApproveProject(
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
-    const updated = await updateProjectStatus(db, { projectId, status: "approved" });
+    if (action === "revoke" && project.status === "published") {
+      return NextResponse.json(
+        { error: "Cannot revoke approval after project is published" },
+        { status: 409 },
+      );
+    }
+
+    const nextStatus = action === "revoke" ? "in_review" : "approved";
+    const updated = await updateProjectStatus(db, { projectId, status: nextStatus });
     const payload = { project: updated, deduplicated: false };
     if (idemKey) reviewIdempotencyCache.set(idemKey, payload);
 

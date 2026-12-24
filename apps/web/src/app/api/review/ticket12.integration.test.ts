@@ -159,6 +159,42 @@ describe("Ticket 12 — Collaborative Review, RBAC, Publish Gate & Guardrails (H
     );
     expect(reviewerApprove.status).toBe(200);
 
+    // Revoke approval returns status to in_review and re-locks publish gate (409)
+    const revokeRes = await handleApproveProject(
+      new Request(`http://localhost/api/projects/${project.id}/approve`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reviewToken: token, action: "revoke" }),
+      }),
+      project.id,
+      { db },
+    );
+    expect(revokeRes.status).toBe(200);
+    expect(((await revokeRes.json()) as { project: { status: string } }).project.status).toBe("in_review");
+
+    const reblockedPublish = await handlePublishProject(
+      new Request(`http://localhost/api/projects/${project.id}/publish`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceId, userId: adminUserId }),
+      }),
+      project.id,
+      { db },
+    );
+    expect(reblockedPublish.status).toBe(409);
+
+    // Re-approve before publishing
+    const reApprove = await handleApproveProject(
+      new Request(`http://localhost/api/projects/${project.id}/approve`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceId, userId: reviewerUserId }),
+      }),
+      project.id,
+      { db },
+    );
+    expect(reApprove.status).toBe(200);
+
     // 4. Publish succeeds (200) and updates projects.status + project_variants.published_post_url
     const publishRes = await handlePublishProject(
       new Request(`http://localhost/api/projects/${project.id}/publish`, {
