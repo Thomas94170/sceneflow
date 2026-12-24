@@ -58,6 +58,10 @@ export default function BillingSettingsPage() {
         setStatus({ type: "error", text: data.error ?? "Checkout creation failed" });
         return;
       }
+      if (!data.checkoutUrl.includes("cs_test_creator") && !data.checkoutUrl.includes("cs_test_pro") && !data.checkoutUrl.includes("cs_test_agency")) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
       setStatus({ type: "ok", text: `Stripe Checkout session ready: ${data.checkoutUrl}` });
     } catch {
       setStatus({ type: "error", text: "Network error creating checkout session." });

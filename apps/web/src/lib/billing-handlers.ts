@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
+import Stripe from "stripe";
 import {
   applyStripeSubscriptionCreditsIdempotent,
   getWorkspaceById,
@@ -21,6 +22,18 @@ export const PLAN_CREDITS: Record<"creator" | "pro" | "agency", number> = {
   pro: 200,
   agency: 600,
 };
+
+const PLAN_UNIT_AMOUNT_CENTS: Record<"creator" | "pro" | "agency", number> = {
+  creator: 2900,
+  pro: 7900,
+  agency: 19900,
+};
+
+function getStripeClient(): Stripe | null {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) return null;
+  return new Stripe(key);
+}
 
 interface BillingDeps {
   db?: DrizzleDb;
@@ -146,12 +159,45 @@ export async function handleCreateCheckoutSession(req: Request, deps: BillingDep
       );
     }
 
+    const origin = new URL(req.url).origin;
+    const stripe = getStripeClient();
     const creator =
       deps.createCheckoutSession ??
-      (async ({ workspaceId, plan }) => ({
-        sessionId: `cs_test_${workspaceId.slice(0, 8)}_${Date.now()}`,
-        checkoutUrl: `https://checkout.stripe.com/pay/cs_test_${plan}`,
-      }));
+      (stripe
+        ? async ({ workspaceId, plan }) => {
+            const envPriceId = process.env[`STRIPE_PRICE_ID_${plan.toUpperCase()}`];
+            const session = await stripe.checkout.sessions.create({
+              mode: "subscription",
+              line_items: [
+                envPriceId
+                  ? { price: envPriceId, quantity: 1 }
+                  : {
+                      price_data: {
+                        currency: "usd",
+                        product_data: { name: `SceneFlow ${plan.toUpperCase()} Plan` },
+                        unit_amount: PLAN_UNIT_AMOUNT_CENTS[plan],
+                        recurring: { interval: "month" },
+                      },
+                      quantity: 1,
+                    },
+              ],
+              metadata: {
+                workspaceId,
+                plan,
+                credits: String(PLAN_CREDITS[plan]),
+              },
+              success_url: `${origin}/settings/billing?success=1`,
+              cancel_url: `${origin}/settings/billing?canceled=1`,
+            });
+            return {
+              sessionId: session.id,
+              checkoutUrl: session.url ?? `${origin}/settings/billing`,
+            };
+          }
+        : async ({ workspaceId, plan }) => ({
+            sessionId: `cs_test_${workspaceId.slice(0, 8)}_${Date.now()}`,
+            checkoutUrl: `https://checkout.stripe.com/pay/cs_test_${plan}`,
+          }));
 
     const session = await runWithBoundedRetries(
       () => creator({ workspaceId: body.workspaceId!, plan: body.plan! }),
@@ -172,13 +218,10 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
   try {
     const rawBody = await req.text();
     const sigHeader = req.headers.get("stripe-signature");
+    const secret = deps.webhookSecret ?? DEFAULT_STRIPE_WEBHOOK_SECRET;
+    const stripe = deps.webhookSecret ? null : getStripeClient();
 
-    // Zero retry loops on invalid webhook signatures: fail immediately with 400
-    if (!verifyStripeWebhookSignature(rawBody, sigHeader, deps.webhookSecret)) {
-      return NextResponse.json({ error: "Invalid Stripe signature" }, { status: 400 });
-    }
-
-    const event = JSON.parse(rawBody) as {
+    let event: {
       id?: string;
       type?: string;
       data?: {
@@ -187,12 +230,28 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
           plan?: "creator" | "pro" | "agency";
           credits?: number;
           customerEmail?: string;
+          customer_details?: { email?: string | null };
+          metadata?: { workspaceId?: string; plan?: "creator" | "pro" | "agency"; credits?: string };
         };
       };
     };
 
+    if (stripe && sigHeader) {
+      try {
+        event = stripe.webhooks.constructEvent(rawBody, sigHeader, secret) as unknown as typeof event;
+      } catch {
+        return NextResponse.json({ error: "Invalid Stripe signature" }, { status: 400 });
+      }
+    } else {
+      // Zero retry loops on invalid webhook signatures: fail immediately with 400
+      if (!verifyStripeWebhookSignature(rawBody, sigHeader, secret)) {
+        return NextResponse.json({ error: "Invalid Stripe signature" }, { status: 400 });
+      }
+      event = JSON.parse(rawBody) as typeof event;
+    }
+
     const obj = event.data?.object;
-    const workspaceId = obj?.workspaceId;
+    const workspaceId = obj?.workspaceId ?? obj?.metadata?.workspaceId;
     if (!event.id || !event.type || !obj || !workspaceId) {
       return NextResponse.json({ error: "Invalid Stripe event payload" }, { status: 400 });
     }
@@ -201,25 +260,31 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
       return NextResponse.json({ error: "Invalid workspaceId in Stripe event" }, { status: 400 });
     }
 
+    const plan = obj.plan ?? obj.metadata?.plan ?? "creator";
+    const metaCredits = obj.metadata?.credits ? Number(obj.metadata.credits) : undefined;
     const creditsToAdd =
       typeof obj.credits === "number" && obj.credits > 0
         ? obj.credits
-        : PLAN_CREDITS[obj.plan ?? "creator"];
+        : metaCredits && metaCredits > 0
+          ? metaCredits
+          : PLAN_CREDITS[plan];
 
     const db = deps.db ?? (await getRuntimeDb());
     const result = await applyStripeSubscriptionCreditsIdempotent(db, {
       workspaceId,
       creditsToAdd,
       stripeEventId: event.id,
-      reason: `stripe:${event.type}:${obj.plan ?? "topup"}`,
+      reason: `stripe:${event.type}:${plan}`,
     });
+
+    const customerEmail = obj.customerEmail ?? obj.customer_details?.email ?? undefined;
 
     // Non-blocking Resend confirmation email (never rolls back or fails webhook)
     let emailSent = false;
-    if (!result.deduplicated && obj.customerEmail) {
+    if (!result.deduplicated && customerEmail) {
       const emailProvider = deps.emailProvider ?? getEmailProvider();
       const emailRes = await sendEmailBestEffort(emailProvider, {
-        to: obj.customerEmail,
+        to: customerEmail,
         subject: "SceneFlow subscription & credits confirmed",
         html: `<p>Your SceneFlow workspace has been credited with <strong>+${creditsToAdd} credits</strong>.</p>`,
       });
