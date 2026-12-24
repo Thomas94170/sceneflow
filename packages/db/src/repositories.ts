@@ -2,7 +2,7 @@ import { and, eq, gte, ilike, sql } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import * as schema from "./schema";
-import type { PlaybookType } from "./index";
+import type { PlaybookType, WorkspaceRole } from "./index";
 
 export type DrizzleDb = ReturnType<typeof drizzlePglite<typeof schema>>;
 
@@ -847,5 +847,142 @@ export async function toggleCitationOverlayAndSyncSceneGraph(
     }
 
     return updatedCitation;
+  });
+}
+
+export async function getWorkspaceMemberRole(
+  db: DrizzleDb,
+  workspaceId: string,
+  userId: string,
+): Promise<WorkspaceRole | null> {
+  const [row] = await db
+    .select({ role: schema.workspaceMembers.role })
+    .from(schema.workspaceMembers)
+    .where(and(eq(schema.workspaceMembers.workspaceId, workspaceId), eq(schema.workspaceMembers.userId, userId)))
+    .limit(1);
+  return row?.role ?? null;
+}
+
+export async function listWorkspaceMembers(db: DrizzleDb, workspaceId: string) {
+  return db
+    .select()
+    .from(schema.workspaceMembers)
+    .where(eq(schema.workspaceMembers.workspaceId, workspaceId));
+}
+
+export async function upsertWorkspaceMemberRole(
+  db: DrizzleDb,
+  input: { workspaceId: string; userId: string; role: WorkspaceRole },
+) {
+  const [existing] = await db
+    .select()
+    .from(schema.workspaceMembers)
+    .where(
+      and(
+        eq(schema.workspaceMembers.workspaceId, input.workspaceId),
+        eq(schema.workspaceMembers.userId, input.userId),
+      ),
+    )
+    .limit(1);
+
+  if (existing) {
+    const [updated] = await db
+      .update(schema.workspaceMembers)
+      .set({ role: input.role })
+      .where(eq(schema.workspaceMembers.id, existing.id))
+      .returning();
+    return updated;
+  }
+
+  const [created] = await db
+    .insert(schema.workspaceMembers)
+    .values({
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+      role: input.role,
+    })
+    .returning();
+  return created;
+}
+
+export async function listReviewComments(db: DrizzleDb, projectId: string) {
+  return db
+    .select()
+    .from(schema.reviewComments)
+    .where(eq(schema.reviewComments.projectId, projectId));
+}
+
+export async function addReviewCommentAndMarkInReview(
+  db: DrizzleDb,
+  input: {
+    projectId: string;
+    authorName: string;
+    timecodeMs: number;
+    layerTarget?: string | null;
+    body: string;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [comment] = await tx
+      .insert(schema.reviewComments)
+      .values({
+        projectId: input.projectId,
+        authorName: input.authorName,
+        timecodeMs: input.timecodeMs,
+        layerTarget: input.layerTarget ?? null,
+        body: input.body,
+      })
+      .returning();
+
+    const [project] = await tx
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.id, input.projectId))
+      .limit(1);
+
+    let updatedProject = project;
+    if (project && project.status === "draft") {
+      const [p] = await tx
+        .update(schema.projects)
+        .set({ status: "in_review" })
+        .where(eq(schema.projects.id, input.projectId))
+        .returning();
+      updatedProject = p;
+    }
+
+    return { comment, project: updatedProject };
+  });
+}
+
+export async function updateProjectStatus(
+  db: DrizzleDb,
+  input: { projectId: string; status: "draft" | "in_review" | "approved" | "published" },
+) {
+  const [updated] = await db
+    .update(schema.projects)
+    .set({ status: input.status })
+    .where(eq(schema.projects.id, input.projectId))
+    .returning();
+  return updated ?? null;
+}
+
+export async function publishApprovedProject(
+  db: DrizzleDb,
+  input: { projectId: string; publishedPostUrl: string },
+) {
+  return db.transaction(async (tx) => {
+    const [project] = await tx
+      .update(schema.projects)
+      .set({ status: "published" })
+      .where(eq(schema.projects.id, input.projectId))
+      .returning();
+
+    const variants = await tx
+      .update(schema.projectVariants)
+      .set({ publishedPostUrl: input.publishedPostUrl })
+      .where(eq(schema.projectVariants.projectId, input.projectId))
+      .returning();
+
+    return { project, variants };
   });
 }

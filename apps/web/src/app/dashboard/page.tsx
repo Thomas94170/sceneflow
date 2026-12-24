@@ -86,6 +86,22 @@ export default function DashboardPage() {
           >
             Analytics &amp; Retention →
           </Link>
+          <Link
+            href="/settings/team"
+            style={{
+              display: "inline-block",
+              background: "#18181b",
+              border: "1px solid #3f3f46",
+              color: "#fafafa",
+              padding: "9px 14px",
+              borderRadius: 8,
+              fontSize: 14,
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Team &amp; RBAC →
+          </Link>
         </div>
       </div>
     </div>
