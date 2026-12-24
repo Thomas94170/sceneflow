@@ -294,6 +294,34 @@ export default function ProjectStudioEditPage({
     }
   }
 
+  function updateClaimLocal(
+    claimId: string,
+    patch: Partial<ClaimRecord>,
+  ) {
+    setClaims((prev) => prev.map((item) => (item.id === claimId ? { ...item, ...patch } : item)));
+    setSceneGraph((prev) =>
+      prev
+        ? {
+            ...prev,
+            segments: prev.segments.map((seg) => ({
+              ...seg,
+              citations: seg.citations.map((cit) =>
+                cit.id === claimId
+                  ? {
+                      ...cit,
+                      ...(patch.sourceTitle !== undefined ? { sourceTitle: patch.sourceTitle } : {}),
+                      ...(patch.sourceUrl !== undefined && patch.sourceUrl ? { sourceUrl: patch.sourceUrl } : {}),
+                      ...(patch.timecodeStartMs !== undefined ? { startMs: patch.timecodeStartMs } : {}),
+                      ...(patch.timecodeEndMs !== undefined ? { endMs: patch.timecodeEndMs } : {}),
+                    }
+                  : cit,
+              ),
+            })),
+          }
+        : prev,
+    );
+  }
+
   async function onUpdateCitation(claim: ClaimRecord, patch: Record<string, unknown>) {
     if (!selected) return;
     try {
@@ -936,21 +964,13 @@ export default function ProjectStudioEditPage({
                     <input
                       placeholder="Source label (e.g. YouTube 2026 Study)"
                       value={c.sourceTitle ?? ""}
-                      onChange={(e) =>
-                        setClaims((prev) =>
-                          prev.map((item) => (item.id === c.id ? { ...item, sourceTitle: e.target.value } : item)),
-                        )
-                      }
+                      onChange={(e) => updateClaimLocal(c.id, { sourceTitle: e.target.value })}
                       style={{ padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa", fontSize: 11 }}
                     />
                     <input
                       placeholder="Source URL (https://...)"
                       value={c.sourceUrl ?? ""}
-                      onChange={(e) =>
-                        setClaims((prev) =>
-                          prev.map((item) => (item.id === c.id ? { ...item, sourceUrl: e.target.value } : item)),
-                        )
-                      }
+                      onChange={(e) => updateClaimLocal(c.id, { sourceUrl: e.target.value })}
                       style={{ padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa", fontSize: 11 }}
                     />
                   </div>
@@ -963,13 +983,9 @@ export default function ProjectStudioEditPage({
                         step={0.5}
                         value={Number((c.timecodeStartMs / 1000).toFixed(1))}
                         onChange={(e) =>
-                          setClaims((prev) =>
-                            prev.map((item) =>
-                              item.id === c.id
-                                ? { ...item, timecodeStartMs: Math.max(0, Number(e.target.value) * 1000) }
-                                : item,
-                            ),
-                          )
+                          updateClaimLocal(c.id, {
+                            timecodeStartMs: Math.max(0, Number(e.target.value) * 1000),
+                          })
                         }
                         style={{ width: 56, marginLeft: 4, padding: 4, borderRadius: 4, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa", fontSize: 11 }}
                       />
@@ -982,13 +998,9 @@ export default function ProjectStudioEditPage({
                         step={0.5}
                         value={Number((c.timecodeEndMs / 1000).toFixed(1))}
                         onChange={(e) =>
-                          setClaims((prev) =>
-                            prev.map((item) =>
-                              item.id === c.id
-                                ? { ...item, timecodeEndMs: Math.max(500, Number(e.target.value) * 1000) }
-                                : item,
-                            ),
-                          )
+                          updateClaimLocal(c.id, {
+                            timecodeEndMs: Math.max(500, Number(e.target.value) * 1000),
+                          })
                         }
                         style={{ width: 56, marginLeft: 4, padding: 4, borderRadius: 4, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa", fontSize: 11 }}
                       />
