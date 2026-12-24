@@ -13,3 +13,4 @@ __pycache__/
 apps/web/cypress/screenshots/
 apps/web/cypress/videos/
 .sceneflow-db/
+.sceneflow-uploads/

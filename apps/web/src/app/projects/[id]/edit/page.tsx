@@ -2,8 +2,15 @@
 
 import Link from "next/link";
 import { use, useEffect, useMemo, useState } from "react";
+import { VideoUploadInput } from "@/components/VideoUploadInput";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
-import type { SceneGraph, SceneSegment } from "@sceneflow/timeline-schema";
+import type {
+  AvatarOverlay,
+  BackgroundAudioMode,
+  BackgroundFit,
+  SceneGraph,
+  SceneSegment,
+} from "@sceneflow/timeline-schema";
 
 interface ProjectRecord {
   id: string;
@@ -308,10 +315,165 @@ export default function ProjectStudioEditPage({
                   <input
                     type="checkbox"
                     checked={seg.skipLipSyncOnFullBroll}
-                    onChange={(e) => updateSegment(seg.id, { skipLipSyncOnFullBroll: e.target.checked })}
+                    onChange={(e) =>
+                      updateSegment(seg.id, {
+                        skipLipSyncOnFullBroll: e.target.checked,
+                        avatarOverlay: {
+                          enabled: !e.target.checked,
+                          shape: seg.avatarOverlay?.shape ?? "circle",
+                          position: seg.avatarOverlay?.position ?? "bottom-right",
+                          size: seg.avatarOverlay?.size ?? "M",
+                        },
+                      })
+                    }
                   />
-                  Full-screen B-Roll (skip GPU lip-sync)
+                  Full-screen B-Roll (hide medallion &amp; skip GPU lip-sync)
                 </label>
+
+                {selected && (
+                  <div style={{ borderTop: "1px solid #27272a", paddingTop: 10, display: "grid", gap: 10 }}>
+                    <VideoUploadInput
+                      workspaceId={selected.workspaceId}
+                      userId={selected.userId}
+                      currentUrl={seg.brollMediaUrl}
+                      label="Background Video (optional · .mp4/.mov/.webm)"
+                      onUploaded={(url) =>
+                        updateSegment(seg.id, {
+                          brollMediaUrl: url,
+                          avatarOverlay: seg.avatarOverlay ?? {
+                            enabled: !seg.skipLipSyncOnFullBroll,
+                            shape: "circle",
+                            position: "bottom-right",
+                            size: "M",
+                          },
+                        })
+                      }
+                      onClear={() => updateSegment(seg.id, { brollMediaUrl: undefined })}
+                    />
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 8 }}>
+                      <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                        Medallion Shape
+                        <select
+                          data-testid={`medallion-shape-${seg.id}`}
+                          value={seg.avatarOverlay?.shape ?? "circle"}
+                          onChange={(e) =>
+                            updateSegment(seg.id, {
+                              avatarOverlay: {
+                                enabled: !seg.skipLipSyncOnFullBroll,
+                                shape: e.target.value as AvatarOverlay["shape"],
+                                position: seg.avatarOverlay?.position ?? "bottom-right",
+                                size: seg.avatarOverlay?.size ?? "M",
+                              },
+                            })
+                          }
+                          style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                        >
+                          <option value="circle">Circle</option>
+                          <option value="rounded_rect">Rounded Rect</option>
+                        </select>
+                      </label>
+
+                      <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                        Position
+                        <select
+                          data-testid={`medallion-pos-${seg.id}`}
+                          value={seg.avatarOverlay?.position ?? "bottom-right"}
+                          onChange={(e) =>
+                            updateSegment(seg.id, {
+                              avatarOverlay: {
+                                enabled: !seg.skipLipSyncOnFullBroll,
+                                shape: seg.avatarOverlay?.shape ?? "circle",
+                                position: e.target.value as AvatarOverlay["position"],
+                                size: seg.avatarOverlay?.size ?? "M",
+                              },
+                            })
+                          }
+                          style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                        >
+                          <option value="bottom-right">Bottom Right</option>
+                          <option value="bottom-left">Bottom Left</option>
+                          <option value="top-right">Top Right</option>
+                          <option value="top-left">Top Left</option>
+                        </select>
+                      </label>
+
+                      <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                        Size
+                        <select
+                          data-testid={`medallion-size-${seg.id}`}
+                          value={seg.avatarOverlay?.size ?? "M"}
+                          onChange={(e) =>
+                            updateSegment(seg.id, {
+                              avatarOverlay: {
+                                enabled: !seg.skipLipSyncOnFullBroll,
+                                shape: seg.avatarOverlay?.shape ?? "circle",
+                                position: seg.avatarOverlay?.position ?? "bottom-right",
+                                size: e.target.value as AvatarOverlay["size"],
+                              },
+                            })
+                          }
+                          style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                        >
+                          <option value="S">Small (S)</option>
+                          <option value="M">Medium (M)</option>
+                          <option value="L">Large (L)</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 8 }}>
+                      <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                        Background Audio
+                        <select
+                          value={seg.backgroundAudioMode ?? "duck_20db"}
+                          onChange={(e) =>
+                            updateSegment(seg.id, {
+                              backgroundAudioMode: e.target.value as BackgroundAudioMode,
+                            })
+                          }
+                          style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                        >
+                          <option value="duck_20db">Duck -20 dB (Default)</option>
+                          <option value="mute">Mute Background</option>
+                          <option value="original_only">Original Audio Only</option>
+                        </select>
+                      </label>
+
+                      <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                        Ratio Fit
+                        <select
+                          value={seg.backgroundFit ?? "contain"}
+                          onChange={(e) =>
+                            updateSegment(seg.id, {
+                              backgroundFit: e.target.value as BackgroundFit,
+                            })
+                          }
+                          style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                        >
+                          <option value="contain">Contain (Blur Fill)</option>
+                          <option value="cover">Cover (Crop)</option>
+                        </select>
+                      </label>
+
+                      <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                        Start Offset (s)
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={seg.startOffsetSec ?? 0}
+                          onChange={(e) =>
+                            updateSegment(seg.id, {
+                              startOffsetSec: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
 
@@ -358,6 +520,8 @@ export default function ProjectStudioEditPage({
             <div
               data-testid="remotion-preview"
               style={{
+                position: "relative",
+                overflow: "hidden",
                 width: "100%",
                 maxWidth: 340,
                 aspectRatio: sceneGraph.aspectRatio === "16:9" ? "16 / 9" : sceneGraph.aspectRatio === "4:5" ? "4 / 5" : "9 / 16",
@@ -373,14 +537,72 @@ export default function ProjectStudioEditPage({
                 justifyContent: "space-between",
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#d4d4d8" }}>
+              {activeSegment?.brollMediaUrl && (
+                <video
+                  src={activeSegment.brollMediaUrl}
+                  muted
+                  loop
+                  playsInline
+                  autoPlay={playing}
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    objectFit: activeSegment.backgroundFit === "cover" ? "cover" : "contain",
+                    opacity: 0.75,
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+
+              {activeSegment &&
+                !activeSegment.skipLipSyncOnFullBroll &&
+                activeSegment.avatarOverlay?.enabled !== false &&
+                (() => {
+                  const pos = activeSegment.avatarOverlay?.position ?? "bottom-right";
+                  const sizeKey = activeSegment.avatarOverlay?.size ?? "M";
+                  const px = sizeKey === "S" ? 56 : sizeKey === "L" ? 104 : 78;
+                  const shape = activeSegment.avatarOverlay?.shape ?? "circle";
+                  return (
+                    <div
+                      data-testid="preview-avatar-medallion"
+                      style={{
+                        position: "absolute",
+                        width: px,
+                        height: px,
+                        borderRadius: shape === "circle" ? "999px" : "12px",
+                        border: "2px solid #818cf8",
+                        background: "linear-gradient(135deg, #4f46e5, #18181b)",
+                        display: "grid",
+                        placeItems: "center",
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: "#ffffff",
+                        zIndex: 2,
+                        top: pos.startsWith("top") ? 44 : undefined,
+                        bottom: pos.startsWith("bottom") ? 56 : undefined,
+                        left: pos.endsWith("left") ? 14 : undefined,
+                        right: pos.endsWith("right") ? 14 : undefined,
+                      }}
+                    >
+                      Avatar
+                    </div>
+                  );
+                })()}
+
+              <div style={{ position: "relative", zIndex: 3, display: "flex", justifyContent: "space-between", fontSize: 11, color: "#d4d4d8" }}>
                 <span>{sceneGraph.aspectRatio} · {sceneGraph.fps}fps</span>
                 <span>
-                  {activeSegment?.skipLipSyncOnFullBroll ? "B-Roll (No Lip-Sync)" : "Avatar Talking-Head"}
+                  {activeSegment?.skipLipSyncOnFullBroll
+                    ? "B-Roll (No Lip-Sync)"
+                    : activeSegment?.brollMediaUrl
+                      ? "PiP Medallion"
+                      : "Avatar Talking-Head"}
                 </span>
               </div>
 
-              <div style={{ textAlign: "center", padding: "16px 8px" }}>
+              <div style={{ position: "relative", zIndex: 3, textAlign: "center", padding: "16px 8px" }}>
                 <div
                   dir={sceneGraph.rtl ? "rtl" : "ltr"}
                   style={{

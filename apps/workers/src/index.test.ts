@@ -262,4 +262,77 @@ describe("runSegmentedRenderJob (Ticket 07 — B-Roll Lip-Sync Skip)", () => {
       }),
     ).rejects.toThrow("hooks count must be between 1 and 3");
   });
+
+  it("tracks pipMedallionCount when brollMediaUrl + avatarOverlay.enabled is true and skips when disabled", async () => {
+    const avatarCalls: string[] = [];
+    const mockRouter = new ProviderRouter(
+      [
+        {
+          id: "mock-voice",
+          tier: "open_source",
+          async synthesize() {
+            return { audioUrl: "https://r2.sceneflow.local/audio/v.wav", durationMs: 2000 };
+          },
+        },
+      ],
+      [
+        {
+          id: "mock-avatar",
+          tier: "open_source",
+          async renderTalkingHead(input) {
+            avatarCalls.push(input.audioUrl);
+            return { videoUrl: "https://r2.sceneflow.local/avatar/pip.mp4" };
+          },
+        },
+      ],
+      [],
+    );
+
+    const sceneGraph: SceneGraph = {
+      projectId: "proj-pip",
+      language: "en",
+      rtl: false,
+      fps: 30,
+      aspectRatio: "9:16",
+      characterId: "char-1",
+      segments: [
+        {
+          id: "seg-pip",
+          role: "intro",
+          startMs: 0,
+          endMs: 3000,
+          scriptText: "Look at this demo!",
+          skipLipSyncOnFullBroll: false,
+          brollMediaUrl: "https://r2.sceneflow.local/uploads/demo.mp4",
+          avatarOverlay: { enabled: true, shape: "circle", position: "bottom-right", size: "M" },
+          backgroundAudioMode: "duck_20db",
+          backgroundFit: "contain",
+          startOffsetSec: 0,
+          words: [],
+          citations: [],
+        },
+        {
+          id: "seg-no-pip",
+          role: "body",
+          startMs: 3000,
+          endMs: 10000,
+          scriptText: "Original video audio only.",
+          skipLipSyncOnFullBroll: false,
+          brollMediaUrl: "https://r2.sceneflow.local/uploads/demo.mp4",
+          avatarOverlay: { enabled: false, shape: "circle", position: "bottom-right", size: "M" },
+          backgroundAudioMode: "original_only",
+          backgroundFit: "contain",
+          startOffsetSec: 3,
+          words: [],
+          citations: [],
+        },
+      ],
+    };
+
+    const result = await runSegmentedRenderJob({ sceneGraph, router: mockRouter });
+    expect(result.pipMedallionCount).toBe(1);
+    expect(result.avatarCallsMade).toBe(1);
+    expect(result.lipSyncSkippedCount).toBe(1);
+    expect(avatarCalls).toHaveLength(1);
+  });
 });
