@@ -122,6 +122,49 @@ export class ProviderRouter {
   }
 }
 
+type FetchLike = (
+  input: string,
+  init?: { headers?: Record<string, string> },
+) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+
+export class BraveSearchProvider implements SearchProvider {
+  readonly id = "brave-search";
+  private readonly apiKey: string | undefined;
+
+  constructor(apiKey?: string) {
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    this.apiKey = apiKey ?? env?.BRAVE_SEARCH_API_KEY;
+  }
+
+  async search(query: string, limit = 1): Promise<SearchResult[]> {
+    if (!this.apiKey) return [];
+    const fetchFn = (globalThis as { fetch?: FetchLike }).fetch;
+    if (!fetchFn) return [];
+    const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${limit}`;
+    const res = await fetchFn(url, {
+      headers: {
+        Accept: "application/json",
+        "X-Subscription-Token": this.apiKey,
+      },
+    });
+    if (!res.ok) {
+      const err = new Error(`Brave Search error: ${res.status}`) as Error & { statusCode?: number };
+      err.statusCode = res.status;
+      throw err;
+    }
+    const data = (await res.json()) as {
+      web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
+    };
+    return (data.web?.results ?? [])
+      .filter((r) => Boolean(r.url))
+      .map((r) => ({
+        title: r.title ?? r.url!,
+        url: r.url!,
+        snippet: r.description ?? "",
+      }));
+  }
+}
+
 export function createDefaultProviderRouter(): ProviderRouter {
   return new ProviderRouter(
     [new ServerlessMultilingualVoiceProvider(), new ElevenLabsVoiceProvider()],
@@ -132,7 +175,7 @@ export function createDefaultProviderRouter(): ProviderRouter {
         renderTalkingHead: async () => ({ videoUrl: `https://r2.sceneflow.local/video/${Date.now()}.mp4` }),
       },
     ],
-    [{ id: "brave-search", search: async () => [] }],
+    [new BraveSearchProvider()],
     [new ServerlessFluxPulidProvider()],
   );
 }
