@@ -7,7 +7,7 @@ Creators, agencies, newsrooms, and B2B teams struggle to scale video production 
 **SceneFlow** (*"AI Video Studio That Learns"*) is an English-first, multilingual AI video growth platform with zero fixed GPU cost at launch (serverless open-weight models behind a `ProviderRouter` ready for premium APIs):
 1. Consistent synthetic avatars (`Flux.1 + PuLID`) & multilingual TTS (`Fish Speech / CosyVoice2 / Kokoro`) with RTL support (`dir="rtl"`).
 2. Segmented Scene Graph (`intro` 0–3s vs `body`) enabling 1-click A/B hook rendering without re-rendering the full video.
-3. Retention curve overlaid on the timeline (YouTube OAuth + Vision AI screenshot import) feeding explicit, editable rules back into the `Director`.
+3. Retention curve overlaid on the timeline (YouTube OAuth via encrypted `workspace_integrations` + J+1/J+3/J+7 sync, and OpenRouter Vision screenshot extraction with editable preview) feeding explicit, editable rules back into the `Director`.
 4. Automated fact-checking (`Brave Search API` + `pgvector` RAG) with toggleable on-screen citation overlays.
 5. Multi-repurposing (`9:16`, `16:9`, `4:5` carousel, `16:9` thumbnail), Frame.io-like review links with approval gates, and `Draft-first` RSS/Notion/Slack/Webhook ingestion.
 6. **Custom Video Upload + Avatar Medallion (PiP)** : Direct browser-to-R2 presigned upload (`.mp4`/`.mov`/`.webm`, max 100 MB / 3 min) from `/projects/new` or `/projects/[id]/edit`, with per-segment PiP medallion presets (`circle` / `rounded_rect`, corner position, size `S`/`M`/`L`, show/hide toggle), configurable audio mix (`mute`, `duck_20db`, `original_only`), auto loop/trim + `startOffsetSec`, and `cover` vs `contain` (blurred background) aspect adaptation.
