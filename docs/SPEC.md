@@ -24,6 +24,7 @@ Creators, agencies, newsrooms, and B2B teams struggle to scale video production 
 - **Monorepo**: TypeScript (`apps/web`, `apps/workers`, `packages/*`) + Python serverless GPU (`services/gpu-inference` on Modal/RunPod).
 - **Database & ORM**: **Drizzle ORM** over Supabase PostgreSQL + `pgvector` + SQL RLS migrations (`@electric-sql/pglite` for in-memory CI/integration tests).
 - **Transactional Emails**: **Resend** (signup verification link, password reset, workspace invites, review notifications, Stripe subscription confirmation).
+- **Rate Limiting & Monitoring**: Rate limiting on auth/webhook routes (Upstash Redis / in-memory fallback) + **Sentry** error tracking across Next.js & Trigger.dev.
 - **Design System**: Clean Light Marketing (`/`, `/pricing`, `/review/[token]`) + Dark-First Studio (`/dashboard`, `/projects/[id]/*`, `/analytics`).
 - **GPU Cost Optimization**: Skip lip-sync GPU computation whenever `skipLipSyncOnFullBroll` is true on a segment.
 - **Draft-First Safety**: External triggers never auto-spend GPU credits beyond `auto_render_monthly_cap`.
