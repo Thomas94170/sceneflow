@@ -5,7 +5,7 @@
 **Status:** done
 
 **What to build:**
-`/settings/billing` — Stripe Checkout & Customer Portal, idempotent Stripe webhook handler, and atomic credit balance deduction (`workspaces.credit_balance` + `credit_ledger`) with rollback on render failure.
+`/settings/billing` — Stripe Checkout & Customer Portal for the 3 plans (**Starter** `$49/mo · 20 credits`, **Growth** `$129/mo · 45 credits`, **Agency** `$299/mo · 130 credits`), idempotent Stripe webhook handler, `2x` credit multiplier when **HeyGen Avatar III** is selected on Growth/Agency (`ElevenLabs` stays `1x`), optional **BYOK** (Bring Your Own Key) on Agency, and atomic credit balance deduction (`workspaces.credit_balance` + `credit_ledger`) with rollback on render failure.
 
 **Acceptance criteria:**
 - [x] Duplicate Stripe webhook `event.id` is processed at most once (idempotency verified in integration test).
