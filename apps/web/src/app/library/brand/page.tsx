@@ -1,28 +1,119 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
+
+function isValidHexColor(value: string): boolean {
+  return /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
+interface BrandKitPayload {
+  primaryColor?: string;
+  accentColor?: string;
+  fontFamily?: string;
+  rtlFontFamily?: string;
+  logoUrl?: string;
+}
+
+interface ColorFieldProps {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}
+
+function ColorField({ label, value, onChange }: ColorFieldProps) {
+  const pickerValue = isValidHexColor(value) ? value : "#000000";
+  return (
+    <label style={{ fontSize: 13 }}>
+      {label}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+        <input
+          type="color"
+          aria-label={`${label} swatch`}
+          value={pickerValue}
+          onChange={(e) => onChange(e.target.value)}
+          style={{
+            width: 36,
+            height: 36,
+            padding: 2,
+            borderRadius: 999,
+            border: "1px solid #3f3f46",
+            background: "#18181b",
+            cursor: "pointer",
+            flexShrink: 0,
+          }}
+        />
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="#6366f1"
+          style={{
+            width: "100%",
+            padding: 10,
+            borderRadius: 8,
+            border: "1px solid #3f3f46",
+            background: "#18181b",
+            color: "#fafafa",
+          }}
+        />
+      </div>
+    </label>
+  );
+}
 
 export default function LibraryBrandPage() {
-  const [workspaceId, setWorkspaceId] = useState("");
-  const [userId, setUserId] = useState("");
+  const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [primaryColor, setPrimaryColor] = useState("#6366f1");
   const [accentColor, setAccentColor] = useState("#10b981");
   const [fontFamily, setFontFamily] = useState("Noto Sans");
   const [rtlFontFamily, setRtlFontFamily] = useState("Noto Sans Arabic");
   const [logoUrl, setLogoUrl] = useState("");
   const [c2paEnabled, setC2paEnabled] = useState(true);
-  const [message, setMessage] = useState<string | null>(null);
+  const [hasSavedInDb, setHasSavedInDb] = useState(false);
+  const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!selected) {
+      setHasSavedInDb(false);
+      return;
+    }
+    const params = new URLSearchParams({
+      workspaceId: selected.workspaceId,
+      userId: selected.userId,
+    });
+    fetch(`/api/workspaces/brand?${params.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { brandKit?: BrandKitPayload; c2paEnabled?: boolean } | null) => {
+        if (!data) return;
+        const bk = data.brandKit ?? {};
+        setPrimaryColor(bk.primaryColor ?? "#6366f1");
+        setAccentColor(bk.accentColor ?? "#10b981");
+        setFontFamily(bk.fontFamily ?? "Noto Sans");
+        setRtlFontFamily(bk.rtlFontFamily ?? "Noto Sans Arabic");
+        setLogoUrl(bk.logoUrl ?? "");
+        setC2paEnabled(data.c2paEnabled ?? true);
+        setHasSavedInDb(Boolean(bk.primaryColor || bk.accentColor || bk.fontFamily));
+      })
+      .catch(() => {
+        setHasSavedInDb(false);
+      });
+  }, [selected]);
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
-    setMessage(null);
+    if (!selected) {
+      setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant d'enregistrer." });
+      return;
+    }
+    setStatus(null);
     const res = await fetch("/api/workspaces/brand", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        workspaceId,
-        userId,
+        workspaceId: selected.workspaceId,
+        userId: selected.userId,
         c2paEnabled,
         brandKit: {
           primaryColor,
@@ -35,8 +126,16 @@ export default function LibraryBrandPage() {
       }),
     });
     const data = (await res.json()) as { error?: string };
-    setMessage(res.ok ? "Brand Kit & C2PA settings saved." : data.error ?? "Save failed");
+    if (res.ok) {
+      setHasSavedInDb(true);
+      setStatus({ type: "ok", text: "Brand Kit & C2PA settings saved." });
+    } else {
+      setStatus({ type: "error", text: data.error ?? "Save failed" });
+    }
   }
+
+  const previewPrimary = isValidHexColor(primaryColor) ? primaryColor : "#6366f1";
+  const previewAccent = isValidHexColor(accentColor) ? accentColor : "#10b981";
 
   return (
     <div style={{ minHeight: "100vh", background: "#09090b", color: "#fafafa", padding: 32 }}>
@@ -52,108 +151,181 @@ export default function LibraryBrandPage() {
         </Link>
       </header>
 
-      <form
-        onSubmit={onSave}
-        style={{
-          maxWidth: 560,
-          background: "#111115",
-          border: "1px solid #27272a",
-          borderRadius: 12,
-          padding: 24,
-          display: "grid",
-          gap: 14,
-        }}
-      >
-        <input
-          name="workspaceId"
-          placeholder="Workspace ID"
-          value={workspaceId}
-          onChange={(e) => setWorkspaceId(e.target.value)}
-          required
-          style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-        />
-        <input
-          name="userId"
-          placeholder="User ID"
-          value={userId}
-          onChange={(e) => setUserId(e.target.value)}
-          required
-          style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-        />
+      <WorkspaceSelector onSelect={setSelected} />
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-          <label style={{ fontSize: 13 }}>
-            Primary Color
-            <input
-              type="text"
-              value={primaryColor}
-              onChange={(e) => setPrimaryColor(e.target.value)}
-              style={{ width: "100%", marginTop: 6, padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-            />
-          </label>
-          <label style={{ fontSize: 13 }}>
-            Accent Color
-            <input
-              type="text"
-              value={accentColor}
-              onChange={(e) => setAccentColor(e.target.value)}
-              style={{ width: "100%", marginTop: 6, padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-            />
-          </label>
-        </div>
-
-        <select
-          value={fontFamily}
-          onChange={(e) => setFontFamily(e.target.value)}
-          style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-        >
-          <option value="Noto Sans">Noto Sans (Latin / Multi-Script)</option>
-          <option value="Noto Sans SC">Noto Sans SC (Simplified Chinese)</option>
-          <option value="Montserrat">Montserrat (Creator Bold)</option>
-        </select>
-
-        <select
-          value={rtlFontFamily}
-          onChange={(e) => setRtlFontFamily(e.target.value)}
-          style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-        >
-          <option value="Noto Sans Arabic">Noto Sans Arabic (RTL)</option>
-          <option value="Cairo">Cairo (RTL)</option>
-        </select>
-
-        <input
-          placeholder="Logo URL (optional)"
-          value={logoUrl}
-          onChange={(e) => setLogoUrl(e.target.value)}
-          style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-        />
-
-        <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14 }}>
-          <input
-            type="checkbox"
-            checked={c2paEnabled}
-            onChange={(e) => setC2paEnabled(e.target.checked)}
-          />
-          Embed C2PA AI Provenance Metadata on Exports
-        </label>
-
-        <button
-          type="submit"
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 560px))", gap: 24, alignItems: "start" }}>
+        <form
+          onSubmit={onSave}
           style={{
-            background: "#6366f1",
-            color: "#ffffff",
-            padding: "11px 16px",
-            borderRadius: 8,
-            fontWeight: 600,
-            border: "none",
-            cursor: "pointer",
+            background: "#111115",
+            border: "1px solid #27272a",
+            borderRadius: 12,
+            padding: 24,
+            display: "grid",
+            gap: 14,
           }}
         >
-          Save Brand Kit
-        </button>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <ColorField label="Primary Color" value={primaryColor} onChange={setPrimaryColor} />
+            <ColorField label="Accent Color" value={accentColor} onChange={setAccentColor} />
+          </div>
 
-        {message && <p style={{ fontSize: 13, color: "#10b981" }}>{message}</p>}
-      </form>
+          <select
+            value={fontFamily}
+            onChange={(e) => setFontFamily(e.target.value)}
+            style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+          >
+            <option value="Noto Sans">Noto Sans (Latin / Multi-Script)</option>
+            <option value="Noto Sans SC">Noto Sans SC (Simplified Chinese)</option>
+            <option value="Montserrat">Montserrat (Creator Bold)</option>
+          </select>
+
+          <select
+            value={rtlFontFamily}
+            onChange={(e) => setRtlFontFamily(e.target.value)}
+            style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+          >
+            <option value="Noto Sans Arabic">Noto Sans Arabic (RTL)</option>
+            <option value="Cairo">Cairo (RTL)</option>
+          </select>
+
+          <input
+            placeholder="Logo URL (optional)"
+            value={logoUrl}
+            onChange={(e) => setLogoUrl(e.target.value)}
+            style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+          />
+
+          <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14 }}>
+            <input
+              type="checkbox"
+              checked={c2paEnabled}
+              onChange={(e) => setC2paEnabled(e.target.checked)}
+            />
+            Embed C2PA AI Provenance Metadata on Exports
+          </label>
+
+          <button
+            type="submit"
+            disabled={!selected}
+            style={{
+              background: selected ? "#6366f1" : "#3f3f46",
+              color: "#ffffff",
+              padding: "11px 16px",
+              borderRadius: 8,
+              fontWeight: 600,
+              border: "none",
+              cursor: selected ? "pointer" : "not-allowed",
+            }}
+          >
+            Save Brand Kit
+          </button>
+
+          {status && (
+            <p style={{ fontSize: 13, color: status.type === "ok" ? "#10b981" : "#f43f5e" }}>{status.text}</p>
+          )}
+        </form>
+
+        <aside
+          style={{
+            background: "#111115",
+            border: "1px solid #27272a",
+            borderRadius: 12,
+            padding: 24,
+            display: "grid",
+            gap: 16,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: "#d4d4d8" }}>
+              Aperçu du Brand Kit (Rendu Vidéo)
+            </span>
+            <span
+              style={{
+                fontSize: 11,
+                padding: "3px 8px",
+                borderRadius: 999,
+                background: hasSavedInDb ? "#064e3b" : "#27272a",
+                color: hasSavedInDb ? "#34d399" : "#a1a1aa",
+              }}
+            >
+              {hasSavedInDb ? "Enregistré en base" : "Brouillon"}
+            </span>
+          </div>
+
+          <div
+            style={{
+              borderRadius: 10,
+              padding: 20,
+              background: `linear-gradient(135deg, ${previewPrimary}22, #18181b 65%)`,
+              border: `1px solid ${previewPrimary}`,
+              display: "grid",
+              gap: 12,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontWeight: 700, fontFamily }}>{selected?.workspaceName ?? "Workspace"}</span>
+              {c2paEnabled && (
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: "3px 8px",
+                    borderRadius: 6,
+                    background: previewAccent,
+                    color: "#09090b",
+                  }}
+                >
+                  C2PA Verified
+                </span>
+              )}
+            </div>
+
+            <div style={{ fontSize: 18, fontWeight: 700, fontFamily }}>
+              Hook 0–3s : Vos vidéos optimisées par IA
+            </div>
+            <div
+              dir="rtl"
+              style={{ fontSize: 15, color: "#d4d4d8", fontFamily: rtlFontFamily }}
+            >
+              معاينة الخط العربي (RTL) — {rtlFontFamily}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: 6,
+                  background: previewPrimary,
+                  color: "#ffffff",
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                CTA Principal ({previewPrimary})
+              </span>
+              <span
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: 6,
+                  border: `1px solid ${previewAccent}`,
+                  color: previewAccent,
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                Accent ({previewAccent})
+              </span>
+            </div>
+          </div>
+
+          <div style={{ fontSize: 12, color: "#a1a1aa", display: "grid", gap: 4 }}>
+            <div>Police principale : <strong style={{ color: "#fafafa" }}>{fontFamily}</strong></div>
+            <div>Police RTL : <strong style={{ color: "#fafafa" }}>{rtlFontFamily}</strong></div>
+            <div>Logo URL : <strong style={{ color: "#fafafa" }}>{logoUrl || "Aucun"}</strong></div>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ilike } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import * as schema from "./schema";
@@ -80,6 +80,31 @@ export async function isWorkspaceMember(db: DrizzleDb, workspaceId: string, user
     .where(and(eq(schema.workspaceMembers.workspaceId, workspaceId), eq(schema.workspaceMembers.userId, userId)))
     .limit(1);
   return rows.length > 0;
+}
+
+export async function searchWorkspaces(
+  db: DrizzleDb,
+  input: { query?: string; userId?: string; limit?: number } = {},
+) {
+  const conditions = [];
+  if (input.query && input.query.trim().length > 0) {
+    conditions.push(ilike(schema.workspaces.name, `%${input.query.trim()}%`));
+  }
+  if (input.userId && input.userId.trim().length > 0) {
+    conditions.push(eq(schema.workspaceMembers.userId, input.userId.trim()));
+  }
+
+  return db
+    .select({
+      id: schema.workspaces.id,
+      name: schema.workspaces.name,
+      playbookType: schema.workspaces.playbookType,
+      userId: schema.workspaceMembers.userId,
+    })
+    .from(schema.workspaces)
+    .innerJoin(schema.workspaceMembers, eq(schema.workspaces.id, schema.workspaceMembers.workspaceId))
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .limit(input.limit ?? 20);
 }
 
 export async function listCharactersByWorkspace(db: DrizzleDb, workspaceId: string) {

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { saveClientSession } from "@/lib/client-session";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -26,6 +27,7 @@ export default function LoginPage() {
         setError(data.error ?? "Invalid credentials");
         return;
       }
+      saveClientSession({ userId: data.user.id, email });
       router.push("/dashboard");
     } catch {
       setError("Network error");

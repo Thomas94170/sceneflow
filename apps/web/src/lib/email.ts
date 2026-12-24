@@ -42,6 +42,26 @@ export class InMemoryEmailProvider implements EmailProvider {
   }
 }
 
+export interface EmailSendResult {
+  sent: boolean;
+  id?: string;
+  error?: string;
+}
+
+export async function sendEmailBestEffort(
+  provider: EmailProvider,
+  input: SendEmailInput,
+): Promise<EmailSendResult> {
+  try {
+    const { id } = await provider.send(input);
+    return { sent: true, id };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Email delivery failed";
+    console.warn(`[email] Non-blocking delivery failure for ${input.to}: ${message}`);
+    return { sent: false, error: message };
+  }
+}
+
 let cachedEmailProvider: EmailProvider | null = null;
 
 export function getEmailProvider(): EmailProvider {

@@ -1,6 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { eq, schema, type DrizzleDb } from "@sceneflow/db";
-import type { EmailProvider } from "./email";
+import { sendEmailBestEffort, type EmailProvider } from "./email";
 
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString("hex");
@@ -50,13 +50,13 @@ export async function signupUser(
   });
 
   const baseUrl = input.appUrl ?? "http://localhost:3005";
-  await emailProvider.send({
+  const emailResult = await sendEmailBestEffort(emailProvider, {
     to: normalizedEmail,
     subject: "Verify your SceneFlow account",
     html: `<p>Welcome to SceneFlow! Click <a href="${baseUrl}/login?verify=${token}">here</a> to verify your email.</p>`,
   });
 
-  return { user, verificationToken: token };
+  return { user, verificationToken: token, emailSent: emailResult.sent };
 }
 
 export async function loginUser(db: DrizzleDb, input: { email: string; password: string }) {

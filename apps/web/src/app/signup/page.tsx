@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { saveClientSession } from "@/lib/client-session";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -26,6 +27,7 @@ export default function SignupPage() {
         setError(data.error ?? "Signup failed");
         return;
       }
+      saveClientSession({ userId: data.user.id, email });
       router.push(`/onboarding?userId=${encodeURIComponent(data.user.id)}`);
     } catch {
       setError("Network error");

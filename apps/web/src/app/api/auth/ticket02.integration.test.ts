@@ -155,4 +155,38 @@ describe("Ticket 02 — Auth, Resend, Rate Limiting & Playbook Onboarding (HTTP 
     const afterWs = await db.select().from(schema.workspaces);
     expect(afterWs).toHaveLength(beforeWs.length);
   });
+
+  it("completes signup atomically without blocking when Resend fails in testing mode", async () => {
+    const failingEmailProvider = {
+      async send() {
+        throw new Error(
+          "You can only send testing emails to your own email address (sceneflow185@gmail.com).",
+        );
+      },
+    };
+
+    const res = await handleSignup(
+      new Request("http://localhost/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "2.2.2.2" },
+        body: JSON.stringify({ email: "other@example.com", password: "StrongPassword123" }),
+      }),
+      { db, emailProvider: failingEmailProvider },
+    );
+
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      user: { id: string; email: string };
+      emailSent: boolean;
+    };
+    expect(body.user.email).toBe("other@example.com");
+    expect(body.emailSent).toBe(false);
+
+    const tokens = await db
+      .select()
+      .from(schema.authTokens)
+      .where(eq(schema.authTokens.userId, body.user.id));
+    expect(tokens).toHaveLength(1);
+    expect(tokens[0].purpose).toBe("verify_email");
+  });
 });

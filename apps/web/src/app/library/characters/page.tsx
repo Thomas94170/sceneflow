@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 
 interface CharacterItem {
   id: string;
@@ -15,32 +16,75 @@ interface CharacterItem {
   };
 }
 
+const APPEARANCE_PRESETS = [
+  {
+    label: "Studio Presenter",
+    prompt: "confident studio news presenter, warm cinematic key light, navy blazer, sharp 85mm portrait, clean neutral backdrop",
+  },
+  {
+    label: "Tech Founder",
+    prompt: "modern tech founder in minimalist dark studio, soft rim light, casual black crewneck, natural expression, 4k portrait",
+  },
+  {
+    label: "Podcast Host",
+    prompt: "friendly podcast creator in acoustic studio, warm tungsten background glow, smart casual shirt, crisp eye contact",
+  },
+];
+
 export default function LibraryCharactersPage() {
+  const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [characters, setCharacters] = useState<CharacterItem[]>([]);
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [language, setLanguage] = useState("en");
-  const [workspaceId, setWorkspaceId] = useState("");
-  const [userId, setUserId] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!selected) {
+      setCharacters([]);
+      return;
+    }
+    const params = new URLSearchParams({
+      workspaceId: selected.workspaceId,
+      userId: selected.userId,
+    });
+    fetch(`/api/library/characters?${params.toString()}`)
+      .then((r) => r.json())
+      .then((data: { characters?: CharacterItem[] }) => {
+        setCharacters(data.characters ?? []);
+      })
+      .catch(() => {
+        setCharacters([]);
+      });
+  }, [selected]);
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (!selected) {
+      setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant de générer." });
+      return;
+    }
     setStatus(null);
     const res = await fetch("/api/library/characters", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ workspaceId, userId, name, prompt, language }),
+      body: JSON.stringify({
+        workspaceId: selected.workspaceId,
+        userId: selected.userId,
+        name,
+        prompt,
+        language,
+      }),
     });
     const data = (await res.json()) as { character?: CharacterItem; error?: string };
     if (!res.ok || !data.character) {
-      setStatus(data.error ?? "Failed to create character");
+      setStatus({ type: "error", text: data.error ?? "Failed to create character" });
       return;
     }
     setCharacters((prev) => [data.character!, ...prev]);
     setName("");
     setPrompt("");
-    setStatus("Character Pack generated (Flux+PuLID + Voice).");
+    setStatus({ type: "ok", text: "Character Pack generated (Flux+PuLID + Voice)." });
   }
 
   return (
@@ -57,6 +101,8 @@ export default function LibraryCharactersPage() {
         </Link>
       </header>
 
+      <WorkspaceSelector onSelect={setSelected} />
+
       <form
         onSubmit={onCreate}
         style={{
@@ -71,20 +117,6 @@ export default function LibraryCharactersPage() {
         }}
       >
         <input
-          placeholder="Workspace ID"
-          value={workspaceId}
-          onChange={(e) => setWorkspaceId(e.target.value)}
-          required
-          style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-        />
-        <input
-          placeholder="User ID"
-          value={userId}
-          onChange={(e) => setUserId(e.target.value)}
-          required
-          style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-        />
-        <input
           placeholder="Character Name (e.g. Alex Anchor)"
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -98,6 +130,26 @@ export default function LibraryCharactersPage() {
           required
           style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
         />
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {APPEARANCE_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => setPrompt(preset.prompt)}
+              style={{
+                fontSize: 12,
+                padding: "4px 10px",
+                borderRadius: 999,
+                border: "1px solid #3f3f46",
+                background: "#18181b",
+                color: "#d4d4d8",
+                cursor: "pointer",
+              }}
+            >
+              + {preset.label}
+            </button>
+          ))}
+        </div>
         <select
           value={language}
           onChange={(e) => setLanguage(e.target.value)}
@@ -111,19 +163,22 @@ export default function LibraryCharactersPage() {
         </select>
         <button
           type="submit"
+          disabled={!selected}
           style={{
-            background: "#6366f1",
+            background: selected ? "#6366f1" : "#3f3f46",
             color: "#ffffff",
             padding: "11px 16px",
             borderRadius: 8,
             fontWeight: 600,
             border: "none",
-            cursor: "pointer",
+            cursor: selected ? "pointer" : "not-allowed",
           }}
         >
           Generate Character Pack
         </button>
-        {status && <p style={{ fontSize: 13, color: "#10b981" }}>{status}</p>}
+        {status && (
+          <p style={{ fontSize: 13, color: status.type === "ok" ? "#10b981" : "#f43f5e" }}>{status.text}</p>
+        )}
       </form>
 
       <div style={{ display: "grid", gap: 12 }}>

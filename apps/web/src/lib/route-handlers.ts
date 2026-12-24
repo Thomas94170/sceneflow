@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { createWorkspaceWithPlaybook, type DrizzleDb, type PlaybookType } from "@sceneflow/db";
+import {
+  createWorkspaceWithPlaybook,
+  searchWorkspaces,
+  type DrizzleDb,
+  type PlaybookType,
+} from "@sceneflow/db";
 import { getRuntimeDb } from "./db-runtime";
 import { getEmailProvider, type EmailProvider } from "./email";
 import { checkRateLimit } from "./rate-limit";
@@ -28,7 +33,7 @@ export async function handleSignup(
       email: body.email,
       password: body.password,
     });
-    return NextResponse.json({ user: result.user }, { status: 201 });
+    return NextResponse.json({ user: result.user, emailSent: result.emailSent }, { status: 201 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Signup failed";
     const status = message.includes("unique") || message.includes("duplicate") ? 409 : 400;
@@ -79,6 +84,22 @@ export async function handleResetPassword(
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Reset failed" },
       { status: 400 },
+    );
+  }
+}
+
+export async function handleListWorkspaces(req: Request, deps: { db?: DrizzleDb } = {}) {
+  try {
+    const url = new URL(req.url);
+    const query = url.searchParams.get("q") ?? undefined;
+    const userId = url.searchParams.get("userId") ?? undefined;
+    const db = deps.db ?? (await getRuntimeDb());
+    const workspaces = await searchWorkspaces(db, { query, userId });
+    return NextResponse.json({ workspaces }, { status: 200 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to list workspaces" },
+      { status: 500 },
     );
   }
 }

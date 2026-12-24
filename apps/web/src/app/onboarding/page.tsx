@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
+import { saveClientSession } from "@/lib/client-session";
 
 const PLAYBOOKS = [
   { id: "creator", title: "Creator Growth", desc: "A/B hooks, retention loop & 9:16 shorts" },
@@ -29,6 +30,14 @@ function OnboardingForm() {
         body: JSON.stringify({ name, playbookType: playbook, ownerUserId: userId }),
       });
       if (res.ok) {
+        const data = (await res.json()) as { workspace?: { id: string; name: string } };
+        if (data.workspace) {
+          saveClientSession({
+            userId,
+            workspaceId: data.workspace.id,
+            workspaceName: data.workspace.name,
+          });
+        }
         router.push("/dashboard");
       }
     } finally {
