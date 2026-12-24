@@ -163,7 +163,15 @@ export default function ProjectStudioEditPage({
       if (!prev) return prev;
       return {
         ...prev,
-        segments: prev.segments.map((s) => (s.id === segmentId ? { ...s, ...patch } : s)),
+        segments: prev.segments.map((s) =>
+          s.id === segmentId
+            ? {
+                ...s,
+                ...patch,
+                ...(patch.scriptText !== undefined ? { words: [] } : {}),
+              }
+            : s,
+        ),
       };
     });
   }
@@ -247,6 +255,17 @@ export default function ProjectStudioEditPage({
     setFactChecking(true);
     setStatus(null);
     try {
+      if (sceneGraph) {
+        await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            workspaceId: selected.workspaceId,
+            userId: selected.userId,
+            sceneGraph,
+          }),
+        });
+      }
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/fact-check`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
