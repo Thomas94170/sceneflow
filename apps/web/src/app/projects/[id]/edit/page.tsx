@@ -248,6 +248,21 @@ export default function ProjectStudioEditPage({
           >
             A/B Hooks Lab →
           </Link>
+          <Link
+            href={`/projects/${encodeURIComponent(projectId)}/repurpose`}
+            style={{
+              background: "#18181b",
+              border: "1px solid #3f3f46",
+              color: "#fafafa",
+              padding: "7px 12px",
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Repurpose Pack →
+          </Link>
           <Link href="/projects/new" style={{ color: "#a1a1aa", fontSize: 14, textDecoration: "none" }}>
             ← All Projects
           </Link>

@@ -17,6 +17,7 @@ import {
 } from "@sceneflow/db";
 import { compileSceneGraphFromBrief, type DirectorRule } from "@sceneflow/director";
 import type { ProviderRouter } from "@sceneflow/provider-router";
+import type { RepurposeFormat } from "@sceneflow/remotion-templates";
 import {
   SceneGraphSchema,
   type AspectRatio,
@@ -31,6 +32,7 @@ import {
 } from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
+import { repurposeProjectWithSaga, type RepurposeRenderer } from "./repurpose-service";
 import { getStorageCleaner, type StorageCleaner } from "./storage";
 import { isValidHttpUrl, isValidUuid } from "./validation";
 
@@ -38,6 +40,7 @@ interface ProjectDeps {
   db?: DrizzleDb;
   router?: ProviderRouter;
   storageCleaner?: StorageCleaner;
+  repurposeRenderer?: RepurposeRenderer;
   abHooksCheckpoint?: AbHooksCheckpoint;
   renderCheckpoint?: RenderJobCheckpoint;
   retryBackoffMs?: number;
@@ -628,6 +631,102 @@ export async function handleCreateAbHooks(req: Request, projectId: string, deps:
     }
     if (idempotencyCacheKey) abHooksIdempotencyCache.delete(idempotencyCacheKey);
     const message = err instanceof Error ? err.message : "Failed to generate A/B hooks";
+    const status = message === "Insufficient credits" ? 402 : 400;
+    return NextResponse.json({ error: message }, { status });
+  }
+}
+
+const VALID_REPURPOSE_FORMATS = new Set<RepurposeFormat>([
+  "16:9",
+  "carousel_4_5",
+  "thumbnail_16_9",
+]);
+
+export async function handleRepurposeProject(
+  req: Request,
+  projectId: string,
+  deps: ProjectDeps = {},
+) {
+  const ip = req.headers.get("x-forwarded-for") ?? "local";
+  const rl = checkRateLimit(`repurpose:${ip}`, 10, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+  }
+
+  try {
+    const body = (await req.json()) as {
+      workspaceId?: string;
+      userId?: string;
+      formats?: RepurposeFormat[];
+      idempotencyKey?: string;
+      completedCheckpointFormats?: RepurposeFormat[];
+    };
+    const userId = body.userId ?? req.headers.get("x-user-id");
+
+    if (!isValidUuid(projectId) || !body.workspaceId || !userId || !isValidUuid(body.workspaceId)) {
+      return NextResponse.json(
+        { error: "Valid projectId, workspaceId, and userId are required" },
+        { status: 400 },
+      );
+    }
+
+    const formats = body.formats ?? ["16:9", "carousel_4_5", "thumbnail_16_9"];
+    if (
+      !Array.isArray(formats) ||
+      formats.length === 0 ||
+      formats.length > 3 ||
+      formats.some((f) => !VALID_REPURPOSE_FORMATS.has(f))
+    ) {
+      return NextResponse.json(
+        { error: "formats must contain 1 to 3 valid formats (16:9, carousel_4_5, thumbnail_16_9)" },
+        { status: 400 },
+      );
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const project = await getProjectById(db, projectId);
+    if (!project || project.workspaceId !== body.workspaceId) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const parsed = SceneGraphSchema.safeParse(project.sceneGraphJson);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid SceneGraph on project", details: parsed.error.flatten() },
+        { status: 400 },
+      );
+    }
+
+    const result = await repurposeProjectWithSaga(
+      db,
+      {
+        workspaceId: body.workspaceId,
+        projectId,
+        sceneGraph: parsed.data,
+        formats,
+        idempotencyKey: body.idempotencyKey,
+        completedCheckpointFormats: body.completedCheckpointFormats
+          ? new Set(body.completedCheckpointFormats)
+          : undefined,
+      },
+      {
+        renderer: deps.repurposeRenderer,
+        storageCleaner: deps.storageCleaner,
+      },
+    );
+
+    const workspace = await getWorkspaceById(db, body.workspaceId);
+    return NextResponse.json(
+      { ...result, creditBalance: workspace?.creditBalance ?? 0 },
+      { status: result.deduplicated ? 200 : 201 },
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Repurpose failed";
     const status = message === "Insufficient credits" ? 402 : 400;
     return NextResponse.json({ error: message }, { status });
   }
