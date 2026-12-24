@@ -10,3 +10,5 @@ out/
 __pycache__/
 *.pyc
 .venv/
+apps/web/cypress/screenshots/
+apps/web/cypress/videos/
