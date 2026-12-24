@@ -26,6 +26,14 @@ interface VariantRecord {
   renderUrl: string | null;
 }
 
+interface ClaimRecord {
+  id: string;
+  claimText: string;
+  sourceUrl: string | null;
+  verificationStatus: "verified" | "unverified";
+  overlayEnabled: boolean;
+}
+
 export default function ProjectStudioEditPage({
   params,
 }: {
@@ -41,6 +49,8 @@ export default function ProjectStudioEditPage({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const [factChecking, setFactChecking] = useState(false);
+  const [claims, setClaims] = useState<ClaimRecord[]>([]);
   const [renderMeta, setRenderMeta] = useState<{
     renderUrl: string;
     lipSyncSkippedCount: number;
@@ -74,6 +84,13 @@ export default function ProjectStudioEditPage({
       .catch(() => {
         setStatus({ type: "error", text: "Network error while loading project." });
       });
+
+    fetch(`/api/projects/${encodeURIComponent(projectId)}/fact-check?${qs.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { claims?: ClaimRecord[] } | null) => {
+        setClaims(data?.claims ?? []);
+      })
+      .catch(() => setClaims([]));
   }, [projectId, selected]);
 
   const totalDurationMs = useMemo(() => {
@@ -219,6 +236,76 @@ export default function ProjectStudioEditPage({
       setStatus({ type: "error", text: "Network error while rendering." });
     } finally {
       setRendering(false);
+    }
+  }
+
+  async function onRunFactCheck() {
+    if (!selected || factChecking) return;
+    setFactChecking(true);
+    setStatus(null);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/fact-check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: selected.workspaceId,
+          userId: selected.userId,
+          idempotencyKey: `fc-${projectId}-${Date.now()}`,
+        }),
+      });
+      const data = (await res.json()) as {
+        claims?: ClaimRecord[];
+        sceneGraph?: SceneGraph;
+        error?: string;
+      };
+      if (!res.ok || !data.claims) {
+        setStatus({ type: "error", text: data.error ?? "Fact-check failed" });
+        return;
+      }
+      setClaims(data.claims);
+      if (data.sceneGraph) setSceneGraph(data.sceneGraph);
+      setStatus({ type: "ok", text: `Fact-check complete (${data.claims.length} claims checked).` });
+    } catch {
+      setStatus({ type: "error", text: "Network error during fact-check." });
+    } finally {
+      setFactChecking(false);
+    }
+  }
+
+  async function onToggleCitation(claim: ClaimRecord) {
+    if (!selected) return;
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/citations/${encodeURIComponent(claim.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            workspaceId: selected.workspaceId,
+            userId: selected.userId,
+            overlayEnabled: !claim.overlayEnabled,
+          }),
+        },
+      );
+      const data = (await res.json()) as { citation?: ClaimRecord };
+      if (res.ok && data.citation) {
+        setClaims((prev) => prev.map((c) => (c.id === claim.id ? data.citation! : c)));
+        setSceneGraph((prev) =>
+          prev
+            ? {
+                ...prev,
+                segments: prev.segments.map((seg) => ({
+                  ...seg,
+                  citations: seg.citations.map((cit) =>
+                    cit.id === claim.id ? { ...cit, enabled: data.citation!.overlayEnabled } : cit,
+                  ),
+                })),
+              }
+            : prev,
+        );
+      }
+    } catch {
+      // Ignore toggle network error
     }
   }
 
@@ -662,6 +749,27 @@ export default function ProjectStudioEditPage({
                 >
                   {activeSegment?.scriptText}
                 </p>
+                {activeSegment?.citations
+                  ?.filter((c) => c.enabled)
+                  .slice(0, 1)
+                  .map((c) => (
+                    <div
+                      key={c.id}
+                      data-testid="preview-citation-overlay"
+                      style={{
+                        marginTop: 10,
+                        display: "inline-block",
+                        fontSize: 10,
+                        padding: "3px 8px",
+                        borderRadius: 6,
+                        background: "rgba(16, 185, 129, 0.2)",
+                        border: "1px solid #10b981",
+                        color: "#34d399",
+                      }}
+                    >
+                      Source: {c.sourceTitle}
+                    </div>
+                  ))}
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -718,6 +826,78 @@ export default function ProjectStudioEditPage({
                 )}
               </div>
             )}
+
+            <div
+              style={{
+                background: "#111115",
+                border: "1px solid #27272a",
+                borderRadius: 12,
+                padding: 16,
+                display: "grid",
+                gap: 10,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: 13 }}>Fact-Check &amp; Citations ({claims.length})</strong>
+                <button
+                  type="button"
+                  disabled={factChecking}
+                  data-testid="run-fact-check-btn"
+                  onClick={onRunFactCheck}
+                  style={{
+                    fontSize: 12,
+                    padding: "6px 12px",
+                    borderRadius: 6,
+                    border: "1px solid #3f3f46",
+                    background: factChecking ? "#27272a" : "#18181b",
+                    color: "#fafafa",
+                    fontWeight: 600,
+                    cursor: factChecking ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {factChecking ? "Checking..." : "Run Fact-Check"}
+                </button>
+              </div>
+              {claims.map((c) => (
+                <div
+                  key={c.id}
+                  style={{
+                    padding: 10,
+                    borderRadius: 8,
+                    background: "#18181b",
+                    border: "1px solid #27272a",
+                    fontSize: 12,
+                    display: "grid",
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span style={{ color: c.verificationStatus === "verified" ? "#34d399" : "#fbbf24", fontWeight: 700 }}>
+                      {c.verificationStatus.toUpperCase()}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void onToggleCitation(c)}
+                      style={{
+                        fontSize: 11,
+                        padding: "3px 8px",
+                        borderRadius: 6,
+                        border: "1px solid #3f3f46",
+                        background: "#09090b",
+                        color: c.overlayEnabled ? "#34d399" : "#a1a1aa",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {c.overlayEnabled ? "Overlay On" : "Overlay Off"}
+                    </button>
+                  </div>
+                  <div style={{ color: "#fafafa" }}>{c.claimText}</div>
+                  {c.sourceUrl && (
+                    <div style={{ fontSize: 11, color: "#818cf8", wordBreak: "break-all" }}>{c.sourceUrl}</div>
+                  )}
+                </div>
+              ))}
+            </div>
           </aside>
         </div>
       )}
