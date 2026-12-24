@@ -42,7 +42,7 @@ jobs:
         uses: cypress-io/github-action@v6
         with:
           install: false
-          start: pnpm --filter @sceneflow/web start
+          start: pnpm --filter @sceneflow/web exec next start -p 3000 -H 127.0.0.1
           command: pnpm --filter @sceneflow/web test:e2e
-          wait-on: http://localhost:3000
+          wait-on: http-get://127.0.0.1:3000
           wait-on-timeout: 120
