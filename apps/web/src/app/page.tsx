@@ -1,4 +1,40 @@
 import Link from "next/link";
+import { MultilingualMedallionDemo } from "@/components/MultilingualMedallionDemo";
+import { PricingSection } from "@/components/PricingSection";
+
+const PILLARS = [
+  {
+    title: "3-Second A/B Hook Lab",
+    desc: "Generate 3 intro hook variants from one script without re-rendering the video body. Pick the winner and feed it back into your Director.",
+  },
+  {
+    title: "Retention → Director Loop",
+    desc: "Overlay YouTube OAuth or screenshot-extracted TikTok/IG retention curves directly on the timeline so your future scripts improve automatically.",
+  },
+  {
+    title: "Fact-Check & Source Overlays",
+    desc: "Every statistic is verified against your PDFs, URLs, or Brave Search and displayed as a toggleable 'Source: ...' overlay on the right shot.",
+  },
+  {
+    title: "Multi-Repurpose & Agency Review",
+    desc: "Export 9:16, 16:9, 4:5 carousels, and thumbnails from one Scene Graph—with Frame.io-like timecode comments and approval gates.",
+  },
+];
+
+const FAQS = [
+  {
+    q: "How can SceneFlow speak English, Chinese, French, Spanish, and Arabic with the same avatar?",
+    a: "SceneFlow locks your synthetic character identity via consistent face embeddings and pairs it with language-agnostic lip-sync and multilingual voice models, including automatic RTL captions for Arabic.",
+  },
+  {
+    q: "Do I pay GPU minutes when editing captions or showing full-screen B-roll?",
+    a: "No. Timeline edits run in your browser, and full-screen B-roll segments automatically skip GPU lip-sync computation, cutting render costs by 20–40%.",
+  },
+  {
+    q: "How do automated RSS, Notion, Slack, and webhook triggers avoid draining my credits?",
+    a: "Inbound triggers run in Draft-first mode by default: they generate scripts, citations, and lightweight previews at near-zero cost until approved or within your monthly cap.",
+  },
+];
 
 export default function LandingPage() {
   return (
@@ -13,12 +49,12 @@ export default function LandingPage() {
           justifyContent: "space-between",
         }}
       >
-        <div style={{ fontWeight: 700, fontSize: 18, letterSpacing: "-0.02em" }}>
+        <Link href="/" style={{ fontWeight: 700, fontSize: 18, letterSpacing: "-0.02em", color: "#09090b", textDecoration: "none" }}>
           SceneFlow
-        </div>
+        </Link>
         <nav style={{ display: "flex", gap: 28, fontSize: 14, color: "#52525b" }}>
           <a href="#features" style={{ color: "inherit", textDecoration: "none" }}>Features</a>
-          <a href="#pricing" style={{ color: "inherit", textDecoration: "none" }}>Pricing</a>
+          <Link href="/pricing" style={{ color: "inherit", textDecoration: "none" }}>Pricing</Link>
           <a href="#faq" style={{ color: "inherit", textDecoration: "none" }}>FAQ</a>
         </nav>
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
@@ -42,7 +78,7 @@ export default function LandingPage() {
         </div>
       </header>
 
-      <main style={{ maxWidth: 960, margin: "0 auto", padding: "64px 24px", textAlign: "center" }}>
+      <main style={{ maxWidth: 960, margin: "0 auto", padding: "56px 24px 32px 24px", textAlign: "center" }}>
         <div
           style={{
             display: "inline-block",
@@ -113,36 +149,71 @@ export default function LandingPage() {
           </a>
         </div>
 
-        <div style={{ fontSize: 13, color: "#71717a", display: "flex", gap: 18, justifyContent: "center" }}>
+        <div style={{ fontSize: 13, color: "#71717a", display: "flex", flexWrap: "wrap", gap: 18, justifyContent: "center" }}>
           <span>• No credit card required</span>
           <span>• EN · ZH · FR · ES · AR</span>
           <span>• Cancel anytime</span>
         </div>
 
-        <section
-          id="demo"
-          style={{
-            marginTop: 48,
-            borderRadius: 16,
-            border: "1px solid #e4e4e7",
-            background: "#09090b",
-            color: "#fafafa",
-            padding: 32,
-            textAlign: "left",
-          }}
-        >
-          <div style={{ fontSize: 12, color: "#10b981", fontWeight: 600, marginBottom: 8 }}>
-            INTERACTIVE MULTILINGUAL AVATAR DEMO (PLACEHOLDER)
-          </div>
-          <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>
-            Medallion Avatar Showcase — EN / ZH / FR / ES / AR + Live Source Citations
-          </div>
-          <p style={{ fontSize: 14, color: "#a1a1aa" }}>
-            Phase 1 will wire the Remotion Player here with real-time language switching, RTL Arabic captions,
-            and overlaid retention curve preview.
-          </p>
-        </section>
+        <MultilingualMedallionDemo />
       </main>
+
+      <section id="features" style={{ maxWidth: 1080, margin: "0 auto", padding: "64px 24px" }}>
+        <h2 style={{ fontSize: 30, fontWeight: 700, textAlign: "center", marginBottom: 36, letterSpacing: "-0.02em" }}>
+          Built for Measurable Retention, Not Generic AI Clips
+        </h2>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 18 }}>
+          {PILLARS.map((pillar) => (
+            <div
+              key={pillar.title}
+              style={{
+                border: "1px solid #e4e4e7",
+                borderRadius: 12,
+                padding: 22,
+                background: "#fafafa",
+              }}
+            >
+              <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>{pillar.title}</h3>
+              <p style={{ fontSize: 14, color: "#52525b", lineHeight: 1.55 }}>{pillar.desc}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <PricingSection />
+
+      <section id="faq" style={{ maxWidth: 780, margin: "0 auto", padding: "48px 24px 80px 24px" }}>
+        <h2 style={{ fontSize: 28, fontWeight: 700, textAlign: "center", marginBottom: 28 }}>
+          Frequently Asked Questions
+        </h2>
+        <div style={{ display: "grid", gap: 14 }}>
+          {FAQS.map((item) => (
+            <div key={item.q} style={{ border: "1px solid #e4e4e7", borderRadius: 12, padding: 20 }}>
+              <h3 style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>{item.q}</h3>
+              <p style={{ fontSize: 14, color: "#52525b", lineHeight: 1.55 }}>{item.a}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <footer
+        style={{
+          borderTop: "1px solid #e4e4e7",
+          padding: "28px 24px",
+          maxWidth: 1120,
+          margin: "0 auto",
+          display: "flex",
+          justifyContent: "space-between",
+          fontSize: 13,
+          color: "#71717a",
+        }}
+      >
+        <span>© {new Date().getFullYear()} SceneFlow — AI Video Studio That Learns</span>
+        <div style={{ display: "flex", gap: 18 }}>
+          <Link href="/pricing" style={{ color: "inherit", textDecoration: "none" }}>Pricing</Link>
+          <Link href="/legal" style={{ color: "inherit", textDecoration: "none" }}>Legal &amp; C2PA Trust</Link>
+        </div>
+      </footer>
     </div>
   );
 }

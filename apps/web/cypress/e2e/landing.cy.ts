@@ -1,12 +1,24 @@
-describe("SceneFlow Landing, Signup & Onboarding E2E", () => {
-  it("navigates from landing to signup, selects a playbook, and lands in the dark studio", () => {
+describe("SceneFlow Landing, Multilingual Medallion, Signup & Onboarding E2E", () => {
+  it("switches languages with RTL Arabic support, toggles annual pricing, and completes signup -> onboarding", () => {
     const uniqueEmail = `e2e_${Date.now()}@sceneflow.ai`;
 
     cy.visit("/");
     cy.contains("SceneFlow").should("be.visible");
     cy.contains("Turn One Brief Into High-Retention Videos").should("be.visible");
-    cy.contains("Start Free Trial").click();
 
+    // Ticket 03: Multilingual Medallion & RTL check
+    cy.get('[data-testid="medallion-caption"]').should("have.attr", "dir", "ltr");
+    cy.get('[data-testid="lang-btn-ar"]').click();
+    cy.get('[data-testid="medallion-caption"]').should("have.attr", "dir", "rtl");
+    cy.get('[data-testid="medallion-citation"]').should("be.visible");
+
+    // Ticket 03: Pricing toggle check ($49 -> $39)
+    cy.get('[data-testid="price-starter"]').should("contain", "$49");
+    cy.get('[data-testid="billing-annual-toggle"]').click();
+    cy.get('[data-testid="price-starter"]').should("contain", "$39");
+
+    // Ticket 02: Signup -> Onboarding -> Dashboard
+    cy.contains("Start Free Trial").first().click();
     cy.url().should("include", "/signup");
     cy.get('input[name="email"]').type(uniqueEmail);
     cy.get('input[name="password"]').type("SuperSecure123");
