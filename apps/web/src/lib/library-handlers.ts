@@ -7,7 +7,9 @@ import {
   type DrizzleDb,
 } from "@sceneflow/db";
 import { createDefaultProviderRouter, type ProviderRouter, type ProviderTier } from "@sceneflow/provider-router";
+import { withBoundedRetry } from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
+import { checkRateLimit } from "./rate-limit";
 import { getStorageCleaner, type StorageCleaner } from "./storage";
 import { isValidUuid } from "./validation";
 
@@ -15,6 +17,16 @@ interface LibraryDeps {
   db?: DrizzleDb;
   router?: ProviderRouter;
   storageCleaner?: StorageCleaner;
+  retryBackoffMs?: number;
+}
+
+const characterIdempotencyCache = new Map<
+  string,
+  { status: "in_flight" } | { status: "done"; payload: Record<string, unknown> }
+>();
+
+export function resetCharacterIdempotencyForTests(): void {
+  characterIdempotencyCache.clear();
 }
 
 export async function handleListCharacters(req: Request, deps: LibraryDeps = {}) {
@@ -44,10 +56,12 @@ export async function handleListCharacters(req: Request, deps: LibraryDeps = {})
 }
 
 export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}) {
+  let idempotencyCacheKey: string | null = null;
   try {
     const body = (await req.json()) as {
       workspaceId?: string;
       userId?: string;
+      idempotencyKey?: string;
       name?: string;
       prompt?: string;
       language?: string;
@@ -59,12 +73,31 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
     };
 
     const userId = body.userId ?? req.headers.get("x-user-id");
-    if (!body.workspaceId || !userId || !body.name || !body.prompt) {
-      return NextResponse.json({ error: "workspaceId, userId, name, and prompt are required" }, { status: 400 });
+    if (!body.workspaceId || !userId || !body.name || !body.prompt || !isValidUuid(body.workspaceId)) {
+      return NextResponse.json({ error: "Valid workspaceId, userId, name, and prompt are required" }, { status: 400 });
+    }
+
+    const rl = checkRateLimit(`characters:${body.workspaceId}`, 10, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Too many character generation requests" }, { status: 429 });
+    }
+
+    const idempotencyKey = body.idempotencyKey ?? req.headers.get("x-idempotency-key");
+    if (idempotencyKey) {
+      idempotencyCacheKey = `${body.workspaceId}:${idempotencyKey}`;
+      const existing = characterIdempotencyCache.get(idempotencyCacheKey);
+      if (existing?.status === "in_flight") {
+        return NextResponse.json({ error: "Character generation already in progress" }, { status: 409 });
+      }
+      if (existing?.status === "done") {
+        return NextResponse.json(existing.payload, { status: 201 });
+      }
+      characterIdempotencyCache.set(idempotencyCacheKey, { status: "in_flight" });
     }
 
     const usesRealLikeness = Boolean(body.isRealLikeness || body.realVoiceRefUrl || body.realPhotoUrl);
     if (usesRealLikeness && !body.consentVerificationUrl) {
+      if (idempotencyCacheKey) characterIdempotencyCache.delete(idempotencyCacheKey);
       return NextResponse.json(
         { error: "Verified consent (consentVerificationUrl) is required for real voice or photo uploads" },
         { status: 403 },
@@ -74,6 +107,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
     const db = deps.db ?? (await getRuntimeDb());
     const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
     if (!allowed) {
+      if (idempotencyCacheKey) characterIdempotencyCache.delete(idempotencyCacheKey);
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -81,15 +115,30 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
     const tier = body.tier ?? "open_source";
     const imageProvider = router.getCharacterImageProvider(tier);
     const voiceProvider = router.getVoiceProvider(tier);
+    const retryOpts = { maxAttempts: 3, backoffMs: deps.retryBackoffMs ?? 0 };
 
     const sheet = body.realPhotoUrl
       ? { baseImageUrl: body.realPhotoUrl, pulidEmbeddingRef: "real_likeness_verified" }
-      : await imageProvider.generateCharacterSheet({ prompt: body.prompt });
-    const voicePreview = await voiceProvider.synthesize({
-      text: `Hello, I am ${body.name}.`,
-      language: body.language ?? "en",
-      voiceRefUrl: body.realVoiceRefUrl,
-    });
+      : await withBoundedRetry(() => imageProvider.generateCharacterSheet({ prompt: body.prompt! }), retryOpts);
+
+    let voicePreview;
+    try {
+      voicePreview = await withBoundedRetry(
+        () =>
+          voiceProvider.synthesize({
+            text: `Hello, I am ${body.name}.`,
+            language: body.language ?? "en",
+            voiceRefUrl: body.realVoiceRefUrl,
+          }),
+        retryOpts,
+      );
+    } catch (voiceErr) {
+      if (!body.realPhotoUrl) {
+        const cleaner = deps.storageCleaner ?? getStorageCleaner();
+        await cleaner.deleteObject(sheet.baseImageUrl);
+      }
+      throw voiceErr;
+    }
 
     const character = await createCharacter(db, {
       workspaceId: body.workspaceId,
@@ -105,8 +154,13 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       },
     });
 
-    return NextResponse.json({ character }, { status: 201 });
+    const payload = { character };
+    if (idempotencyCacheKey) {
+      characterIdempotencyCache.set(idempotencyCacheKey, { status: "done", payload });
+    }
+    return NextResponse.json(payload, { status: 201 });
   } catch (err) {
+    if (idempotencyCacheKey) characterIdempotencyCache.delete(idempotencyCacheKey);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create character" },
       { status: 400 },

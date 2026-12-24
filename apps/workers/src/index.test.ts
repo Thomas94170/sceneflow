@@ -335,4 +335,67 @@ describe("runSegmentedRenderJob (Ticket 07 — B-Roll Lip-Sync Skip)", () => {
     expect(result.lipSyncSkippedCount).toBe(1);
     expect(avatarCalls).toHaveLength(1);
   });
+
+  it("resumes runSegmentedRenderJob from segment checkpoint without re-running completed segments", async () => {
+    let seg2Attempts = 0;
+    const avatarCalls: string[] = [];
+
+    const flakyRouter = new ProviderRouter(
+      [
+        {
+          id: "voice",
+          tier: "open_source",
+          synthesize: async (input) => ({
+            audioUrl: `https://r2.sceneflow.local/audio-${encodeURIComponent(input.text)}.wav`,
+            durationMs: 2000,
+          }),
+        },
+      ],
+      [
+        {
+          id: "avatar",
+          tier: "open_source",
+          renderTalkingHead: async (input) => {
+            avatarCalls.push(input.audioUrl);
+            if (input.audioUrl.includes("Seg2")) {
+              seg2Attempts += 1;
+              if (seg2Attempts <= 3) throw new Error("503 transient error on Seg2");
+            }
+            return { videoUrl: `https://r2.sceneflow.local/seg-${avatarCalls.length}.mp4` };
+          },
+        },
+      ],
+      [],
+    );
+
+    const sceneGraph: SceneGraph = {
+      projectId: "proj_seg_resume",
+      language: "en",
+      rtl: false,
+      fps: 30,
+      aspectRatio: "9:16",
+      characterId: "char_1",
+      segments: [
+        { id: "s1", role: "intro", startMs: 0, endMs: 2000, scriptText: "Seg1", skipLipSyncOnFullBroll: false, words: [], citations: [] },
+        { id: "s2", role: "body", startMs: 2000, endMs: 5000, scriptText: "Seg2", skipLipSyncOnFullBroll: false, words: [], citations: [] },
+      ],
+    };
+
+    const checkpoint = { completedSegments: {}, generatedUrls: [] as string[] };
+    await expect(
+      runSegmentedRenderJob({ sceneGraph, router: flakyRouter, checkpoint, retryBackoffMs: 0 }),
+    ).rejects.toThrow("503 transient error on Seg2");
+
+    expect(Object.keys(checkpoint.completedSegments)).toEqual(["s1"]);
+    const callsBeforeResume = avatarCalls.length;
+
+    const resumed = await runSegmentedRenderJob({
+      sceneGraph,
+      router: flakyRouter,
+      checkpoint,
+      retryBackoffMs: 0,
+    });
+    expect(resumed.status).toBe("completed");
+    expect(avatarCalls.length - callsBeforeResume).toBe(1);
+  });
 });

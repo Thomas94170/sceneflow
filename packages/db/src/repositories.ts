@@ -335,6 +335,52 @@ export async function recordProjectRenderAndDeductCredits(
   });
 }
 
+export async function commitProjectRender(
+  db: DrizzleDb,
+  input: {
+    projectId: string;
+    renderUrl: string;
+    sceneGraphJson: Record<string, unknown>;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [project] = await tx
+      .update(schema.projects)
+      .set({ sceneGraphJson: input.sceneGraphJson })
+      .where(eq(schema.projects.id, input.projectId))
+      .returning();
+
+    const existingVariants = await tx
+      .select()
+      .from(schema.projectVariants)
+      .where(eq(schema.projectVariants.projectId, input.projectId))
+      .limit(1);
+
+    let variant;
+    if (existingVariants[0]) {
+      const [updatedVariant] = await tx
+        .update(schema.projectVariants)
+        .set({ renderUrl: input.renderUrl })
+        .where(eq(schema.projectVariants.id, existingVariants[0].id))
+        .returning();
+      variant = updatedVariant;
+    } else {
+      const [insertedVariant] = await tx
+        .insert(schema.projectVariants)
+        .values({
+          projectId: input.projectId,
+          variantLabel: "A",
+          format: "9:16",
+          renderUrl: input.renderUrl,
+        })
+        .returning();
+      variant = insertedVariant;
+    }
+
+    return { project, variant };
+  });
+}
+
 export async function reserveCreditsForJob(
   db: DrizzleDb,
   input: { workspaceId: string; creditCost: number; reason: string },
