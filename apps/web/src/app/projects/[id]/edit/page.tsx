@@ -762,12 +762,12 @@ export default function ProjectStudioEditPage({
                         fontSize: 10,
                         padding: "3px 8px",
                         borderRadius: 6,
-                        background: "rgba(16, 185, 129, 0.2)",
-                        border: "1px solid #10b981",
-                        color: "#34d399",
+                        background: c.verified ? "rgba(16, 185, 129, 0.2)" : "rgba(251, 191, 36, 0.2)",
+                        border: c.verified ? "1px solid #10b981" : "1px solid #fbbf24",
+                        color: c.verified ? "#34d399" : "#fbbf24",
                       }}
                     >
-                      Source: {c.sourceTitle}
+                      {c.verified ? `Source: ${c.sourceTitle}` : `⚠️ ${c.sourceTitle}`}
                     </div>
                   ))}
               </div>

@@ -156,12 +156,12 @@ export async function runFactCheckPipeline(
     ...input.sceneGraph,
     segments: input.sceneGraph.segments.map((seg) => {
       const segCitations: CitationOverlay[] = verifiedClaims
-        .filter((c) => c.segmentId === seg.id && c.sourceUrl)
+        .filter((c) => c.segmentId === seg.id)
         .map((c) => ({
           id: c.id,
           claimText: c.claimText,
-          sourceTitle: c.sourceTitle,
-          sourceUrl: c.sourceUrl!,
+          sourceTitle: c.verificationStatus === "verified" ? c.sourceTitle : "Unverified — Needs Source",
+          sourceUrl: c.sourceUrl ?? "https://sceneflow.local/unverified",
           verified: c.verificationStatus === "verified",
           enabled: c.overlayEnabled,
           startMs: c.startMs,
