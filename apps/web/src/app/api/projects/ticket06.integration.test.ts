@@ -120,4 +120,29 @@ describe("Ticket 06 — Brief Composer & Director SceneGraph Compilation (HTTP +
     );
     expect(res.status).toBe(403);
   });
+
+  it("rejects non-UUID workspaceId and invalid sourceUrl with 400", async () => {
+    const badListRes = await handleListProjects(
+      new Request(`http://localhost/api/projects?workspaceId=not-a-uuid&userId=${ownerUserId}`),
+      { db },
+    );
+    expect(badListRes.status).toBe(400);
+
+    const badUrlRes = await handleCreateProject(
+      new Request("http://localhost/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId,
+          userId: ownerUserId,
+          title: "Bad URL",
+          briefText: "Hello",
+          sourceUrl: "not-a-url",
+          characterId: "char-1",
+        }),
+      }),
+      { db },
+    );
+    expect(badUrlRes.status).toBe(400);
+  });
 });

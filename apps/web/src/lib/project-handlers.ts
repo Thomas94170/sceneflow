@@ -15,6 +15,7 @@ import {
   type LanguageCode,
 } from "@sceneflow/timeline-schema";
 import { getRuntimeDb } from "./db-runtime";
+import { isValidHttpUrl, isValidUuid } from "./validation";
 
 interface ProjectDeps {
   db?: DrizzleDb;
@@ -28,22 +29,29 @@ function mapAspectRatioToVariantFormat(
 }
 
 export async function handleListProjects(req: Request, deps: ProjectDeps = {}) {
-  const url = new URL(req.url);
-  const workspaceId = url.searchParams.get("workspaceId");
-  const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
+  try {
+    const url = new URL(req.url);
+    const workspaceId = url.searchParams.get("workspaceId");
+    const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
 
-  if (!workspaceId || !userId) {
-    return NextResponse.json({ error: "workspaceId and userId are required" }, { status: 400 });
+    if (!workspaceId || !userId || !isValidUuid(workspaceId)) {
+      return NextResponse.json({ error: "Valid workspaceId and userId are required" }, { status: 400 });
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const projects = await listProjectsByWorkspace(db, workspaceId);
+    return NextResponse.json({ projects }, { status: 200 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to list projects" },
+      { status: 500 },
+    );
   }
-
-  const db = deps.db ?? (await getRuntimeDb());
-  const allowed = await isWorkspaceMember(db, workspaceId, userId);
-  if (!allowed) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  const projects = await listProjectsByWorkspace(db, workspaceId);
-  return NextResponse.json({ projects }, { status: 200 });
 }
 
 export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) {
@@ -61,9 +69,17 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
     };
 
     const userId = body.userId ?? req.headers.get("x-user-id");
-    if (!body.workspaceId || !userId || !body.title?.trim()) {
+    if (!body.workspaceId || !userId || !body.title?.trim() || !isValidUuid(body.workspaceId)) {
       return NextResponse.json(
-        { error: "workspaceId, userId, and title are required" },
+        { error: "Valid workspaceId, userId, and title are required" },
+        { status: 400 },
+      );
+    }
+
+    const trimmedSourceUrl = body.sourceUrl?.trim();
+    if (trimmedSourceUrl && !isValidHttpUrl(trimmedSourceUrl)) {
+      return NextResponse.json(
+        { error: "sourceUrl must be a valid http(s) URL" },
         { status: 400 },
       );
     }

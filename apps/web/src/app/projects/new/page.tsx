@@ -33,6 +33,7 @@ export default function NewProjectPage() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [language, setLanguage] = useState("en");
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9" | "4:5">("9:16");
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CreatedResult | null>(null);
 
@@ -61,34 +62,41 @@ export default function NewProjectPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selected) {
-      setError("Sélectionne un workspace avant de créer un projet.");
+    if (!selected || loading) {
+      if (!selected) setError("Sélectionne un workspace avant de créer un projet.");
       return;
     }
     setError(null);
     setResult(null);
+    setLoading(true);
 
-    const res = await fetch("/api/projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        workspaceId: selected.workspaceId,
-        userId: selected.userId,
-        title,
-        briefText,
-        sourceUrl: sourceUrl || undefined,
-        characterId: characterId || "default-character",
-        language,
-        aspectRatio,
-      }),
-    });
+    try {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: selected.workspaceId,
+          userId: selected.userId,
+          title,
+          briefText,
+          sourceUrl: sourceUrl.trim() || undefined,
+          characterId: characterId || "default-character",
+          language,
+          aspectRatio,
+        }),
+      });
 
-    const data = (await res.json()) as CreatedResult & { error?: string };
-    if (!res.ok || !data.project) {
-      setError(data.error ?? "Impossible de compiler le brief");
-      return;
+      const data = (await res.json()) as CreatedResult & { error?: string };
+      if (!res.ok || !data.project) {
+        setError(data.error ?? "Impossible de compiler le brief");
+        return;
+      }
+      setResult(data);
+    } catch {
+      setError("Network error while compiling brief.");
+    } finally {
+      setLoading(false);
     }
-    setResult(data);
   }
 
   return (
@@ -193,18 +201,18 @@ export default function NewProjectPage() {
 
           <button
             type="submit"
-            disabled={!selected}
+            disabled={!selected || loading}
             style={{
-              background: selected ? "#6366f1" : "#3f3f46",
+              background: selected && !loading ? "#6366f1" : "#3f3f46",
               color: "#ffffff",
               padding: "11px 16px",
               borderRadius: 8,
               fontWeight: 600,
               border: "none",
-              cursor: selected ? "pointer" : "not-allowed",
+              cursor: selected && !loading ? "pointer" : "not-allowed",
             }}
           >
-            Compile Brief &amp; Create Draft
+            {loading ? "Compiling..." : "Compile Brief & Create Draft"}
           </button>
 
           {error && <p style={{ fontSize: 13, color: "#f43f5e" }}>{error}</p>}

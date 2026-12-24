@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackToWorkspaceButton } from "@/components/BackToWorkspaceButton";
 import { MultilingualMedallionDemo } from "@/components/MultilingualMedallionDemo";
 import { PricingSection } from "@/components/PricingSection";
 
@@ -58,6 +59,7 @@ export default function LandingPage() {
           <a href="#faq" style={{ color: "inherit", textDecoration: "none" }}>FAQ</a>
         </nav>
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <BackToWorkspaceButton />
           <Link href="/login" style={{ fontSize: 14, color: "#09090b", textDecoration: "none" }}>
             Sign In
           </Link>

@@ -37,6 +37,7 @@ export default function LibraryCharactersPage() {
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [language, setLanguage] = useState("en");
+  const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -60,31 +61,38 @@ export default function LibraryCharactersPage() {
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
-    if (!selected) {
-      setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant de générer." });
+    if (!selected || loading) {
+      if (!selected) setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant de générer." });
       return;
     }
     setStatus(null);
-    const res = await fetch("/api/library/characters", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        workspaceId: selected.workspaceId,
-        userId: selected.userId,
-        name,
-        prompt,
-        language,
-      }),
-    });
-    const data = (await res.json()) as { character?: CharacterItem; error?: string };
-    if (!res.ok || !data.character) {
-      setStatus({ type: "error", text: data.error ?? "Failed to create character" });
-      return;
+    setLoading(true);
+    try {
+      const res = await fetch("/api/library/characters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: selected.workspaceId,
+          userId: selected.userId,
+          name,
+          prompt,
+          language,
+        }),
+      });
+      const data = (await res.json()) as { character?: CharacterItem; error?: string };
+      if (!res.ok || !data.character) {
+        setStatus({ type: "error", text: data.error ?? "Failed to create character" });
+        return;
+      }
+      setCharacters((prev) => [data.character!, ...prev]);
+      setName("");
+      setPrompt("");
+      setStatus({ type: "ok", text: "Character Pack generated (Flux+PuLID + Voice)." });
+    } catch {
+      setStatus({ type: "error", text: "Network error while generating character." });
+    } finally {
+      setLoading(false);
     }
-    setCharacters((prev) => [data.character!, ...prev]);
-    setName("");
-    setPrompt("");
-    setStatus({ type: "ok", text: "Character Pack generated (Flux+PuLID + Voice)." });
   }
 
   return (
@@ -163,18 +171,18 @@ export default function LibraryCharactersPage() {
         </select>
         <button
           type="submit"
-          disabled={!selected}
+          disabled={!selected || loading}
           style={{
-            background: selected ? "#6366f1" : "#3f3f46",
+            background: selected && !loading ? "#6366f1" : "#3f3f46",
             color: "#ffffff",
             padding: "11px 16px",
             borderRadius: 8,
             fontWeight: 600,
             border: "none",
-            cursor: selected ? "pointer" : "not-allowed",
+            cursor: selected && !loading ? "pointer" : "not-allowed",
           }}
         >
-          Generate Character Pack
+          {loading ? "Generating..." : "Generate Character Pack"}
         </button>
         {status && (
           <p style={{ fontSize: 13, color: status.type === "ok" ? "#10b981" : "#f43f5e" }}>{status.text}</p>

@@ -72,6 +72,7 @@ export default function LibraryBrandPage() {
   const [logoUrl, setLogoUrl] = useState("");
   const [c2paEnabled, setC2paEnabled] = useState(true);
   const [hasSavedInDb, setHasSavedInDb] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -103,34 +104,41 @@ export default function LibraryBrandPage() {
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!selected) {
-      setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant d'enregistrer." });
+    if (!selected || loading) {
+      if (!selected) setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant d'enregistrer." });
       return;
     }
     setStatus(null);
-    const res = await fetch("/api/workspaces/brand", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        workspaceId: selected.workspaceId,
-        userId: selected.userId,
-        c2paEnabled,
-        brandKit: {
-          primaryColor,
-          accentColor,
-          fontFamily,
-          rtlFontFamily,
-          logoUrl: logoUrl || undefined,
-          brollAssetUrls: [],
-        },
-      }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (res.ok) {
-      setHasSavedInDb(true);
-      setStatus({ type: "ok", text: "Brand Kit & C2PA settings saved." });
-    } else {
-      setStatus({ type: "error", text: data.error ?? "Save failed" });
+    setLoading(true);
+    try {
+      const res = await fetch("/api/workspaces/brand", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: selected.workspaceId,
+          userId: selected.userId,
+          c2paEnabled,
+          brandKit: {
+            primaryColor,
+            accentColor,
+            fontFamily,
+            rtlFontFamily,
+            logoUrl: logoUrl || undefined,
+            brollAssetUrls: [],
+          },
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (res.ok) {
+        setHasSavedInDb(true);
+        setStatus({ type: "ok", text: "Brand Kit & C2PA settings saved." });
+      } else {
+        setStatus({ type: "error", text: data.error ?? "Save failed" });
+      }
+    } catch {
+      setStatus({ type: "error", text: "Network error while saving Brand Kit." });
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -207,18 +215,18 @@ export default function LibraryBrandPage() {
 
           <button
             type="submit"
-            disabled={!selected}
+            disabled={!selected || loading}
             style={{
-              background: selected ? "#6366f1" : "#3f3f46",
+              background: selected && !loading ? "#6366f1" : "#3f3f46",
               color: "#ffffff",
               padding: "11px 16px",
               borderRadius: 8,
               fontWeight: 600,
               border: "none",
-              cursor: selected ? "pointer" : "not-allowed",
+              cursor: selected && !loading ? "pointer" : "not-allowed",
             }}
           >
-            Save Brand Kit
+            {loading ? "Saving..." : "Save Brand Kit"}
           </button>
 
           {status && (

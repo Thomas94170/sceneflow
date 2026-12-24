@@ -7,31 +7,39 @@ import {
   type DrizzleDb,
 } from "@sceneflow/db";
 import { getRuntimeDb } from "./db-runtime";
+import { isValidUuid } from "./validation";
 
 export async function handleGetWorkspaceBrand(req: Request, deps: { db?: DrizzleDb } = {}) {
-  const url = new URL(req.url);
-  const workspaceId = url.searchParams.get("workspaceId");
-  const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
+  try {
+    const url = new URL(req.url);
+    const workspaceId = url.searchParams.get("workspaceId");
+    const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
 
-  if (!workspaceId || !userId) {
-    return NextResponse.json({ error: "workspaceId and userId are required" }, { status: 400 });
+    if (!workspaceId || !userId || !isValidUuid(workspaceId)) {
+      return NextResponse.json({ error: "Valid workspaceId and userId are required" }, { status: 400 });
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const workspace = await getWorkspaceById(db, workspaceId);
+    if (!workspace) {
+      return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
+    }
+
+    return NextResponse.json(
+      { brandKit: workspace.brandKitJson, c2paEnabled: workspace.c2paEnabled },
+      { status: 200 },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load brand kit" },
+      { status: 500 },
+    );
   }
-
-  const db = deps.db ?? (await getRuntimeDb());
-  const allowed = await isWorkspaceMember(db, workspaceId, userId);
-  if (!allowed) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  const workspace = await getWorkspaceById(db, workspaceId);
-  if (!workspace) {
-    return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
-  }
-
-  return NextResponse.json(
-    { brandKit: workspace.brandKitJson, c2paEnabled: workspace.c2paEnabled },
-    { status: 200 },
-  );
 }
 
 export async function handleUpdateWorkspaceBrand(req: Request, deps: { db?: DrizzleDb } = {}) {

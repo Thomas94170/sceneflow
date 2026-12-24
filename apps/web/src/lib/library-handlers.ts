@@ -9,6 +9,7 @@ import {
 import { createDefaultProviderRouter, type ProviderRouter, type ProviderTier } from "@sceneflow/provider-router";
 import { getRuntimeDb } from "./db-runtime";
 import { getStorageCleaner, type StorageCleaner } from "./storage";
+import { isValidUuid } from "./validation";
 
 interface LibraryDeps {
   db?: DrizzleDb;
@@ -17,22 +18,29 @@ interface LibraryDeps {
 }
 
 export async function handleListCharacters(req: Request, deps: LibraryDeps = {}) {
-  const url = new URL(req.url);
-  const workspaceId = url.searchParams.get("workspaceId");
-  const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
+  try {
+    const url = new URL(req.url);
+    const workspaceId = url.searchParams.get("workspaceId");
+    const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
 
-  if (!workspaceId || !userId) {
-    return NextResponse.json({ error: "workspaceId and userId are required" }, { status: 400 });
+    if (!workspaceId || !userId || !isValidUuid(workspaceId)) {
+      return NextResponse.json({ error: "Valid workspaceId and userId are required" }, { status: 400 });
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const characters = await listCharactersByWorkspace(db, workspaceId);
+    return NextResponse.json({ characters }, { status: 200 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to list characters" },
+      { status: 500 },
+    );
   }
-
-  const db = deps.db ?? (await getRuntimeDb());
-  const allowed = await isWorkspaceMember(db, workspaceId, userId);
-  if (!allowed) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  const characters = await listCharactersByWorkspace(db, workspaceId);
-  return NextResponse.json({ characters }, { status: 200 });
 }
 
 export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}) {
@@ -107,27 +115,37 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
 }
 
 export async function handleDeleteCharacter(req: Request, characterId: string, deps: LibraryDeps = {}) {
-  const url = new URL(req.url);
-  const workspaceId = url.searchParams.get("workspaceId");
-  const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
+  try {
+    const url = new URL(req.url);
+    const workspaceId = url.searchParams.get("workspaceId");
+    const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
 
-  if (!workspaceId || !userId || !characterId) {
-    return NextResponse.json({ error: "workspaceId, userId, and characterId are required" }, { status: 400 });
+    if (!workspaceId || !userId || !characterId || !isValidUuid(workspaceId) || !isValidUuid(characterId)) {
+      return NextResponse.json(
+        { error: "Valid workspaceId, userId, and characterId are required" },
+        { status: 400 },
+      );
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const deleted = await deleteCharacterForWorkspace(db, characterId, workspaceId);
+    if (!deleted) {
+      return NextResponse.json({ error: "Character not found" }, { status: 404 });
+    }
+
+    const cleaner = deps.storageCleaner ?? getStorageCleaner();
+    await cleaner.deleteObject(deleted.baseImageUrl);
+
+    return NextResponse.json({ deletedId: deleted.id }, { status: 200 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete character" },
+      { status: 500 },
+    );
   }
-
-  const db = deps.db ?? (await getRuntimeDb());
-  const allowed = await isWorkspaceMember(db, workspaceId, userId);
-  if (!allowed) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  const deleted = await deleteCharacterForWorkspace(db, characterId, workspaceId);
-  if (!deleted) {
-    return NextResponse.json({ error: "Character not found" }, { status: 404 });
-  }
-
-  const cleaner = deps.storageCleaner ?? getStorageCleaner();
-  await cleaner.deleteObject(deleted.baseImageUrl);
-
-  return NextResponse.json({ deletedId: deleted.id }, { status: 200 });
 }

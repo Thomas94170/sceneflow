@@ -27,6 +27,7 @@ export function WorkspaceSelector({ onSelect }: WorkspaceSelectorProps) {
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
   const [sessionUserId, setSessionUserId] = useState("");
   const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -40,7 +41,13 @@ export function WorkspaceSelector({ onSelect }: WorkspaceSelectorProps) {
       const params = new URLSearchParams();
       if (query.trim()) params.set("q", query.trim());
       const res = await fetch(`/api/workspaces?${params.toString()}`);
-      const data = (await res.json()) as { workspaces?: WorkspaceOption[] };
+      const data = (await res.json()) as { workspaces?: WorkspaceOption[]; error?: string };
+      if (!res.ok) {
+        setError(data.error ?? "Impossible de charger les workspaces");
+        setWorkspaces([]);
+        onSelect(null);
+        return;
+      }
       const list = data.workspaces ?? [];
       setWorkspaces(list);
 
@@ -62,6 +69,10 @@ export function WorkspaceSelector({ onSelect }: WorkspaceSelectorProps) {
         setSelectedWorkspaceId("");
         onSelect(null);
       }
+    } catch {
+      setError("Erreur réseau lors du chargement des workspaces");
+      setWorkspaces([]);
+      onSelect(null);
     } finally {
       setLoading(false);
     }
@@ -74,26 +85,33 @@ export function WorkspaceSelector({ onSelect }: WorkspaceSelectorProps) {
 
   async function onCreateWorkspace(e: React.FormEvent) {
     e.preventDefault();
-    if (!sessionUserId || !newWorkspaceName.trim()) return;
+    if (!sessionUserId || !newWorkspaceName.trim() || creating) return;
     setError(null);
-    const res = await fetch("/api/workspaces", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: newWorkspaceName.trim(),
-        playbookType: "creator",
-        ownerUserId: sessionUserId,
-      }),
-    });
-    const data = (await res.json()) as { workspace?: { id: string; name: string }; error?: string };
-    if (!res.ok || !data.workspace) {
-      setError(data.error ?? "Impossible de créer le workspace");
-      return;
+    setCreating(true);
+    try {
+      const res = await fetch("/api/workspaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newWorkspaceName.trim(),
+          playbookType: "creator",
+          ownerUserId: sessionUserId,
+        }),
+      });
+      const data = (await res.json()) as { workspace?: { id: string; name: string }; error?: string };
+      if (!res.ok || !data.workspace) {
+        setError(data.error ?? "Impossible de créer le workspace");
+        return;
+      }
+      saveClientSession({ workspaceId: data.workspace.id, workspaceName: data.workspace.name });
+      setNewWorkspaceName("");
+      setWorkspaceQuery("");
+      await fetchWorkspaces();
+    } catch {
+      setError("Erreur réseau lors de la création du workspace");
+    } finally {
+      setCreating(false);
     }
-    saveClientSession({ workspaceId: data.workspace.id, workspaceName: data.workspace.name });
-    setNewWorkspaceName("");
-    setWorkspaceQuery("");
-    await fetchWorkspaces();
   }
 
   return (

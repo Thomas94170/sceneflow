@@ -19,9 +19,12 @@ function OnboardingForm() {
   const [name, setName] = useState("My Workspace");
   const [playbook, setPlaybook] = useState<(typeof PLAYBOOKS)[number]["id"]>("creator");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
+    setError(null);
     setLoading(true);
     try {
       const res = await fetch("/api/workspaces", {
@@ -29,17 +32,19 @@ function OnboardingForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, playbookType: playbook, ownerUserId: userId }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as { workspace?: { id: string; name: string } };
-        if (data.workspace) {
-          saveClientSession({
-            userId,
-            workspaceId: data.workspace.id,
-            workspaceName: data.workspace.name,
-          });
-        }
-        router.push("/dashboard");
+      const data = (await res.json()) as { workspace?: { id: string; name: string }; error?: string };
+      if (!res.ok || !data.workspace) {
+        setError(data.error ?? "Failed to create workspace");
+        return;
       }
+      saveClientSession({
+        userId,
+        workspaceId: data.workspace.id,
+        workspaceName: data.workspace.name,
+      });
+      router.push("/dashboard");
+    } catch {
+      setError("Network error while creating workspace");
     } finally {
       setLoading(false);
     }
@@ -62,6 +67,12 @@ function OnboardingForm() {
         <p style={{ fontSize: 14, color: "#a1a1aa", marginBottom: 22 }}>
           This configures your default Director rules and workspace presets.
         </p>
+
+        {error && (
+          <div style={{ color: "#f43f5e", fontSize: 13, marginBottom: 14 }} role="alert">
+            {error}
+          </div>
+        )}
 
         <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Workspace Name</label>
         <input
