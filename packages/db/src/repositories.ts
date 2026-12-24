@@ -782,13 +782,25 @@ export async function toggleCitationOverlayAndSyncSceneGraph(
   input: {
     projectId: string;
     citationId: string;
-    overlayEnabled: boolean;
+    overlayEnabled?: boolean;
+    sourceTitle?: string;
+    sourceUrl?: string | null;
+    verificationStatus?: "verified" | "unverified";
+    timecodeStartMs?: number;
+    timecodeEndMs?: number;
   },
 ) {
   return db.transaction(async (tx) => {
+    const patch: Record<string, unknown> = {};
+    if (input.overlayEnabled !== undefined) patch.overlayEnabled = input.overlayEnabled;
+    if (input.sourceUrl !== undefined) patch.sourceUrl = input.sourceUrl;
+    if (input.verificationStatus !== undefined) patch.verificationStatus = input.verificationStatus;
+    if (input.timecodeStartMs !== undefined) patch.timecodeStartMs = input.timecodeStartMs;
+    if (input.timecodeEndMs !== undefined) patch.timecodeEndMs = input.timecodeEndMs;
+
     const [updatedCitation] = await tx
       .update(schema.claimsCitations)
-      .set({ overlayEnabled: input.overlayEnabled })
+      .set(patch)
       .where(
         and(
           eq(schema.claimsCitations.id, input.citationId),
@@ -809,12 +821,22 @@ export async function toggleCitationOverlayAndSyncSceneGraph(
 
     if (project) {
       const graph = (project.sceneGraphJson ?? {}) as {
-        segments?: Array<{ citations?: Array<{ id: string; enabled?: boolean }> }>;
+        segments?: Array<{ citations?: Array<Record<string, unknown>> }>;
       };
       const updatedSegments = (graph.segments ?? []).map((seg) => ({
         ...seg,
         citations: (seg.citations ?? []).map((cit) =>
-          cit.id === input.citationId ? { ...cit, enabled: input.overlayEnabled } : cit,
+          cit.id === input.citationId
+            ? {
+                ...cit,
+                ...(input.overlayEnabled !== undefined ? { enabled: input.overlayEnabled } : {}),
+                ...(input.sourceTitle !== undefined ? { sourceTitle: input.sourceTitle } : {}),
+                ...(input.sourceUrl !== undefined ? { sourceUrl: input.sourceUrl ?? "https://sceneflow.local/unverified" } : {}),
+                ...(input.verificationStatus !== undefined ? { verified: input.verificationStatus === "verified" } : {}),
+                ...(input.timecodeStartMs !== undefined ? { startMs: input.timecodeStartMs } : {}),
+                ...(input.timecodeEndMs !== undefined ? { endMs: input.timecodeEndMs } : {}),
+              }
+            : cit,
         ),
       }));
 

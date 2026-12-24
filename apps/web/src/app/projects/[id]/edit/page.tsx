@@ -29,9 +29,12 @@ interface VariantRecord {
 interface ClaimRecord {
   id: string;
   claimText: string;
+  sourceTitle?: string;
   sourceUrl: string | null;
   verificationStatus: "verified" | "unverified";
   overlayEnabled: boolean;
+  timecodeStartMs: number;
+  timecodeEndMs: number;
 }
 
 export default function ProjectStudioEditPage({
@@ -272,7 +275,7 @@ export default function ProjectStudioEditPage({
     }
   }
 
-  async function onToggleCitation(claim: ClaimRecord) {
+  async function onUpdateCitation(claim: ClaimRecord, patch: Record<string, unknown>) {
     if (!selected) return;
     try {
       const res = await fetch(
@@ -283,29 +286,47 @@ export default function ProjectStudioEditPage({
           body: JSON.stringify({
             workspaceId: selected.workspaceId,
             userId: selected.userId,
-            overlayEnabled: !claim.overlayEnabled,
+            ...patch,
           }),
         },
       );
-      const data = (await res.json()) as { citation?: ClaimRecord };
-      if (res.ok && data.citation) {
-        setClaims((prev) => prev.map((c) => (c.id === claim.id ? data.citation! : c)));
-        setSceneGraph((prev) =>
-          prev
-            ? {
-                ...prev,
-                segments: prev.segments.map((seg) => ({
-                  ...seg,
-                  citations: seg.citations.map((cit) =>
-                    cit.id === claim.id ? { ...cit, enabled: data.citation!.overlayEnabled } : cit,
-                  ),
-                })),
-              }
-            : prev,
-        );
+      const data = (await res.json()) as { citation?: ClaimRecord; error?: string };
+      if (!res.ok || !data.citation) {
+        setStatus({ type: "error", text: data.error ?? "Failed to update citation" });
+        return;
       }
+      const nextSourceTitle =
+        (typeof patch.sourceTitle === "string" && patch.sourceTitle.trim()) ||
+        claim.sourceTitle ||
+        "Verified Source";
+      const updatedClaim = { ...data.citation, sourceTitle: nextSourceTitle };
+      setClaims((prev) => prev.map((c) => (c.id === claim.id ? updatedClaim : c)));
+      setSceneGraph((prev) =>
+        prev
+          ? {
+              ...prev,
+              segments: prev.segments.map((seg) => ({
+                ...seg,
+                citations: seg.citations.map((cit) =>
+                  cit.id === claim.id
+                    ? {
+                        ...cit,
+                        enabled: updatedClaim.overlayEnabled,
+                        sourceTitle: nextSourceTitle,
+                        sourceUrl: updatedClaim.sourceUrl ?? cit.sourceUrl,
+                        verified: updatedClaim.verificationStatus === "verified",
+                        startMs: updatedClaim.timecodeStartMs,
+                        endMs: updatedClaim.timecodeEndMs,
+                      }
+                    : cit,
+                ),
+              })),
+            }
+          : prev,
+      );
+      setStatus({ type: "ok", text: "Citation source & timing saved." });
     } catch {
-      // Ignore toggle network error
+      setStatus({ type: "error", text: "Network error updating citation." });
     }
   }
 
@@ -750,7 +771,7 @@ export default function ProjectStudioEditPage({
                   {activeSegment?.scriptText}
                 </p>
                 {activeSegment?.citations
-                  ?.filter((c) => c.enabled)
+                  ?.filter((c) => c.enabled && playheadMs >= c.startMs && playheadMs <= c.endMs)
                   .slice(0, 1)
                   .map((c) => (
                     <div
@@ -877,7 +898,7 @@ export default function ProjectStudioEditPage({
                     </span>
                     <button
                       type="button"
-                      onClick={() => void onToggleCitation(c)}
+                      onClick={() => void onUpdateCitation(c, { overlayEnabled: !c.overlayEnabled })}
                       style={{
                         fontSize: 11,
                         padding: "3px 8px",
@@ -892,9 +913,92 @@ export default function ProjectStudioEditPage({
                     </button>
                   </div>
                   <div style={{ color: "#fafafa" }}>{c.claimText}</div>
-                  {c.sourceUrl && (
-                    <div style={{ fontSize: 11, color: "#818cf8", wordBreak: "break-all" }}>{c.sourceUrl}</div>
-                  )}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 4 }}>
+                    <input
+                      placeholder="Source label (e.g. YouTube 2026 Study)"
+                      value={c.sourceTitle ?? ""}
+                      onChange={(e) =>
+                        setClaims((prev) =>
+                          prev.map((item) => (item.id === c.id ? { ...item, sourceTitle: e.target.value } : item)),
+                        )
+                      }
+                      style={{ padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa", fontSize: 11 }}
+                    />
+                    <input
+                      placeholder="Source URL (https://...)"
+                      value={c.sourceUrl ?? ""}
+                      onChange={(e) =>
+                        setClaims((prev) =>
+                          prev.map((item) => (item.id === c.id ? { ...item, sourceUrl: e.target.value } : item)),
+                        )
+                      }
+                      style={{ padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa", fontSize: 11 }}
+                    />
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                      Start (s):
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={Number((c.timecodeStartMs / 1000).toFixed(1))}
+                        onChange={(e) =>
+                          setClaims((prev) =>
+                            prev.map((item) =>
+                              item.id === c.id
+                                ? { ...item, timecodeStartMs: Math.max(0, Number(e.target.value) * 1000) }
+                                : item,
+                            ),
+                          )
+                        }
+                        style={{ width: 56, marginLeft: 4, padding: 4, borderRadius: 4, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa", fontSize: 11 }}
+                      />
+                    </label>
+                    <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                      End (s):
+                      <input
+                        type="number"
+                        min={0.5}
+                        step={0.5}
+                        value={Number((c.timecodeEndMs / 1000).toFixed(1))}
+                        onChange={(e) =>
+                          setClaims((prev) =>
+                            prev.map((item) =>
+                              item.id === c.id
+                                ? { ...item, timecodeEndMs: Math.max(500, Number(e.target.value) * 1000) }
+                                : item,
+                            ),
+                          )
+                        }
+                        style={{ width: 56, marginLeft: 4, padding: 4, borderRadius: 4, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa", fontSize: 11 }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onUpdateCitation(c, {
+                          sourceTitle: c.sourceTitle ?? "",
+                          sourceUrl: c.sourceUrl ?? "",
+                          timecodeStartMs: c.timecodeStartMs,
+                          timecodeEndMs: c.timecodeEndMs,
+                        })
+                      }
+                      style={{
+                        marginLeft: "auto",
+                        fontSize: 11,
+                        padding: "4px 10px",
+                        borderRadius: 6,
+                        border: "none",
+                        background: "#6366f1",
+                        color: "#ffffff",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Save Source
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

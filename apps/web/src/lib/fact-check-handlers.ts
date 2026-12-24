@@ -170,8 +170,19 @@ export async function handleToggleCitationOverlay(
       workspaceId?: string;
       userId?: string;
       overlayEnabled?: boolean;
+      sourceTitle?: string;
+      sourceUrl?: string;
+      timecodeStartMs?: number;
+      timecodeEndMs?: number;
     };
     const userId = body.userId ?? req.headers.get("x-user-id");
+
+    const hasPatchField =
+      typeof body.overlayEnabled === "boolean" ||
+      body.sourceTitle !== undefined ||
+      body.sourceUrl !== undefined ||
+      typeof body.timecodeStartMs === "number" ||
+      typeof body.timecodeEndMs === "number";
 
     if (
       !isValidUuid(projectId) ||
@@ -179,10 +190,10 @@ export async function handleToggleCitationOverlay(
       !body.workspaceId ||
       !userId ||
       !isValidUuid(body.workspaceId) ||
-      typeof body.overlayEnabled !== "boolean"
+      !hasPatchField
     ) {
       return NextResponse.json(
-        { error: "Valid projectId, citationId, workspaceId, userId, and overlayEnabled are required" },
+        { error: "Valid projectId, citationId, workspaceId, userId, and update fields are required" },
         { status: 400 },
       );
     }
@@ -198,10 +209,19 @@ export async function handleToggleCitationOverlay(
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
+    const trimmedTitle = body.sourceTitle?.trim();
+    const trimmedUrl = body.sourceUrl?.trim();
+    const hasManualSource = Boolean(trimmedTitle || trimmedUrl);
+
     const updated = await toggleCitationOverlayAndSyncSceneGraph(db, {
       projectId,
       citationId,
       overlayEnabled: body.overlayEnabled,
+      sourceTitle: trimmedTitle,
+      sourceUrl: trimmedUrl || undefined,
+      verificationStatus: hasManualSource ? "verified" : undefined,
+      timecodeStartMs: body.timecodeStartMs,
+      timecodeEndMs: body.timecodeEndMs,
     });
 
     if (!updated) {
@@ -211,7 +231,7 @@ export async function handleToggleCitationOverlay(
     return NextResponse.json({ citation: updated }, { status: 200 });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to toggle citation" },
+      { error: err instanceof Error ? err.message : "Failed to update citation" },
       { status: 400 },
     );
   }
