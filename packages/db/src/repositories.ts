@@ -334,3 +334,62 @@ export async function recordProjectRenderAndDeductCredits(
     return { workspace: debitedWorkspace, project, variant };
   });
 }
+
+export async function recordAbHooksVariantsAndDeductCredits(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    projectId: string;
+    format: "9:16" | "16:9" | "carousel_4_5" | "thumbnail_16_9";
+    variants: Array<{ label: "A" | "B" | "C"; renderUrl: string }>;
+    creditCost: number;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [debitedWorkspace] = await tx
+      .update(schema.workspaces)
+      .set({
+        creditBalance: sql`${schema.workspaces.creditBalance} - ${input.creditCost}`,
+      })
+      .where(
+        and(
+          eq(schema.workspaces.id, input.workspaceId),
+          gte(schema.workspaces.creditBalance, input.creditCost),
+        ),
+      )
+      .returning();
+
+    if (!debitedWorkspace) {
+      throw new Error("Insufficient credits");
+    }
+
+    await tx.insert(schema.creditLedger).values({
+      workspaceId: input.workspaceId,
+      delta: -input.creditCost,
+      reason: `ab_hooks:${input.projectId}`,
+    });
+
+    await tx
+      .delete(schema.projectVariants)
+      .where(
+        and(
+          eq(schema.projectVariants.projectId, input.projectId),
+          eq(schema.projectVariants.format, input.format),
+        ),
+      );
+
+    const insertedVariants = await tx
+      .insert(schema.projectVariants)
+      .values(
+        input.variants.map((v) => ({
+          projectId: input.projectId,
+          variantLabel: v.label,
+          format: input.format,
+          renderUrl: v.renderUrl,
+        })),
+      )
+      .returning();
+
+    return { workspace: debitedWorkspace, variants: insertedVariants };
+  });
+}

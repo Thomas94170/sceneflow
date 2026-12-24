@@ -8,6 +8,7 @@ import {
   listDirectorRulesByWorkspace,
   listProjectsByWorkspace,
   listProjectVariants,
+  recordAbHooksVariantsAndDeductCredits,
   recordProjectRenderAndDeductCredits,
   updateProjectSceneGraph,
   type DrizzleDb,
@@ -19,7 +20,7 @@ import {
   type AspectRatio,
   type LanguageCode,
 } from "@sceneflow/timeline-schema";
-import { runSegmentedRenderJob } from "@sceneflow/workers";
+import { runAbHooksSegmentedRender, runSegmentedRenderJob } from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
 import { isValidHttpUrl, isValidUuid } from "./validation";
 
@@ -322,6 +323,98 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Render failed";
+    const status = message === "Insufficient credits" ? 402 : 400;
+    return NextResponse.json({ error: message }, { status });
+  }
+}
+
+export async function handleCreateAbHooks(req: Request, projectId: string, deps: ProjectDeps = {}) {
+  try {
+    const body = (await req.json()) as {
+      workspaceId?: string;
+      userId?: string;
+      hooks?: Array<{ label: "A" | "B" | "C"; hookText: string }>;
+    };
+    const userId = body.userId ?? req.headers.get("x-user-id");
+
+    if (!isValidUuid(projectId) || !body.workspaceId || !userId || !isValidUuid(body.workspaceId)) {
+      return NextResponse.json(
+        { error: "Valid projectId, workspaceId, and userId are required" },
+        { status: 400 },
+      );
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const project = await getProjectById(db, projectId);
+    if (!project || project.workspaceId !== body.workspaceId) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const parsed = SceneGraphSchema.safeParse(project.sceneGraphJson);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid SceneGraph on project", details: parsed.error.flatten() },
+        { status: 400 },
+      );
+    }
+
+    const baseIntro = parsed.data.segments.find((s) => s.role === "intro")?.scriptText ?? project.title;
+    const hooks =
+      body.hooks && body.hooks.length === 3 && body.hooks.every((h) => h.hookText.trim().length > 0)
+        ? body.hooks
+        : [
+            { label: "A" as const, hookText: baseIntro },
+            { label: "B" as const, hookText: `Stop scrolling: ${baseIntro}` },
+            { label: "C" as const, hookText: `3-second secret: ${baseIntro}` },
+          ];
+
+    const workspace = await getWorkspaceById(db, body.workspaceId);
+    const segmentedCreditCost = 1;
+    if (!workspace || workspace.creditBalance < segmentedCreditCost) {
+      return NextResponse.json({ error: "Insufficient credits" }, { status: 402 });
+    }
+
+    const existingVariants = await listProjectVariants(db, projectId);
+    const bodyAlreadyRendered =
+      existingVariants.some((v) => Boolean(v.renderUrl)) ||
+      parsed.data.segments.some((s) => s.role === "body" && Boolean(s.avatarVideoUrl));
+
+    const rendered = await runAbHooksSegmentedRender({
+      sceneGraph: parsed.data,
+      hooks,
+      bodyAlreadyRendered,
+      router: deps.router,
+    });
+
+    const format = mapAspectRatioToVariantFormat(parsed.data.aspectRatio);
+    const recorded = await recordAbHooksVariantsAndDeductCredits(db, {
+      workspaceId: body.workspaceId,
+      projectId,
+      format,
+      variants: rendered.variants.map((v) => ({
+        label: v.label,
+        renderUrl: v.concatenatedRenderUrl,
+      })),
+      creditCost: segmentedCreditCost,
+    });
+
+    return NextResponse.json(
+      {
+        variants: recorded.variants,
+        renderedHooks: rendered.variants,
+        introGpuCallsMade: rendered.introGpuCallsMade,
+        bodyGpuCallsMade: rendered.bodyGpuCallsMade,
+        creditBalance: recorded.workspace.creditBalance,
+      },
+      { status: 201 },
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to generate A/B hooks";
     const status = message === "Insufficient credits" ? 402 : 400;
     return NextResponse.json({ error: message }, { status });
   }
