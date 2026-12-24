@@ -152,4 +152,114 @@ describe("runSegmentedRenderJob (Ticket 07 — B-Roll Lip-Sync Skip)", () => {
     expect(res.bodyGpuCallsMade).toBe(0);
     expect(avatarCalls).toHaveLength(3);
   });
+
+  it("retries transient GPU errors up to 3 attempts and resumes from checkpoint without re-running completed hooks", async () => {
+    let cAttempts = 0;
+    const gpuCalls: string[] = [];
+
+    const flakyRouter = new ProviderRouter(
+      [
+        {
+          id: "mock-voice",
+          tier: "open_source",
+          synthesize: async (input) => ({
+            audioUrl: `https://r2.sceneflow.local/audio-${encodeURIComponent(input.text)}.wav`,
+            durationMs: 2500,
+          }),
+        },
+      ],
+      [
+        {
+          id: "mock-avatar",
+          tier: "open_source",
+          renderTalkingHead: async (input) => {
+            gpuCalls.push(input.audioUrl);
+            if (input.audioUrl.includes("Hook%20C")) {
+              cAttempts += 1;
+              if (cAttempts <= 3) {
+                throw new Error("503 Service Unavailable transient GPU timeout");
+              }
+            }
+            return { videoUrl: `https://r2.sceneflow.local/head-${gpuCalls.length}.mp4` };
+          },
+        },
+      ],
+      [],
+    );
+
+    const sceneGraph: SceneGraph = {
+      projectId: "proj_checkpoint",
+      language: "en",
+      rtl: false,
+      fps: 30,
+      aspectRatio: "9:16",
+      characterId: "char_1",
+      segments: [
+        { id: "intro", role: "intro", startMs: 0, endMs: 2500, scriptText: "Hook A", skipLipSyncOnFullBroll: false, words: [], citations: [] },
+        { id: "body", role: "body", startMs: 2500, endMs: 9000, scriptText: "Body", skipLipSyncOnFullBroll: false, avatarVideoUrl: "https://r2.sceneflow.local/body.mp4", words: [], citations: [] },
+      ],
+    };
+
+    const checkpoint = { completedHooks: {}, generatedUrls: [] as string[] };
+    const hooks = [
+      { label: "A" as const, hookText: "Hook A" },
+      { label: "B" as const, hookText: "Hook B" },
+      { label: "C" as const, hookText: "Hook C" },
+    ];
+
+    // First run: A & B succeed, C fails after 3 bounded attempts (1 + 2 retries)
+    await expect(
+      runAbHooksSegmentedRender({
+        sceneGraph,
+        bodyAlreadyRendered: true,
+        hooks,
+        router: flakyRouter,
+        checkpoint,
+        retryBackoffMs: 0,
+      }),
+    ).rejects.toThrow("503 Service Unavailable");
+
+    expect(cAttempts).toBe(3);
+    expect(Object.keys(checkpoint.completedHooks).sort()).toEqual(["A", "B"]);
+    const callsBeforeResume = gpuCalls.length;
+
+    // Resume with checkpoint: A & B are skipped, only C runs (1 call)
+    const resumed = await runAbHooksSegmentedRender({
+      sceneGraph,
+      bodyAlreadyRendered: true,
+      hooks,
+      router: flakyRouter,
+      checkpoint,
+      retryBackoffMs: 0,
+    });
+
+    expect(resumed.variants).toHaveLength(3);
+    expect(gpuCalls.length - callsBeforeResume).toBe(1);
+    expect(resumed.introGpuCallsMade).toBe(1);
+  });
+
+  it("rejects > 3 hooks immediately with NonRetryablePipelineError", async () => {
+    const sceneGraph: SceneGraph = {
+      projectId: "proj_cap",
+      language: "en",
+      rtl: false,
+      fps: 30,
+      aspectRatio: "9:16",
+      characterId: "char_1",
+      segments: [{ id: "intro", role: "intro", startMs: 0, endMs: 2500, scriptText: "Hook", skipLipSyncOnFullBroll: false, words: [], citations: [] }],
+    };
+
+    await expect(
+      runAbHooksSegmentedRender({
+        sceneGraph,
+        bodyAlreadyRendered: true,
+        hooks: [
+          { label: "A", hookText: "1" },
+          { label: "B", hookText: "2" },
+          { label: "C", hookText: "3" },
+          { label: "A", hookText: "4" },
+        ],
+      }),
+    ).rejects.toThrow("hooks count must be between 1 and 3");
+  });
 });

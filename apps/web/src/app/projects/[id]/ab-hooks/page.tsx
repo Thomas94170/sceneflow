@@ -73,6 +73,7 @@ export default function AbHooksLabPage({
         body: JSON.stringify({
           workspaceId: selected.workspaceId,
           userId: selected.userId,
+          idempotencyKey: typeof crypto !== "undefined" ? crypto.randomUUID() : `${Date.now()}`,
           hooks: [
             { label: "A", hookText: hookA },
             { label: "B", hookText: hookB },

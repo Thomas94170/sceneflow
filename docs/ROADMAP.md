@@ -3,7 +3,7 @@
 | Phase | Période | Modules & Objectifs | Tickets |
 | :--- | :--- | :--- | :--- |
 | **Phase 1 : Socle, Auth & Studio 9:16** | **S1–S4** | DB Supabase + RLS, Auth & Playbooks, Landing Page Médaillon Multilingue, Library (Flux+PuLID, TTS multilingue), Studio Remotion `9:16` + skip lip-sync B-roll | `01`, `02`, `03`, `04`, `05`, `06`, `07` |
-| **Phase 2 : Wedge Performance (A/B + Rétention)** | **S5–S8** | A/B Hooks segmentés (`intro` A/B/C + FFmpeg concat), Analytics Rétention (YouTube OAuth + Vision screenshot) → règles `Director` | `08`, `09` |
+| **Phase 2 : Wedge Performance (A/B + Rétention)** | **S5–S8** | A/B Hooks segmentés (`intro` A/B/C + FFmpeg concat), **Upload Vidéo & Médaillon Avatar PiP**, Analytics Rétention (YouTube OAuth + Vision screenshot) → règles `Director` | `08`, `08b`, `09` |
 | **Phase 3 : Multi-Repurposing & Fact-Check** | **S9–S11** | Pack `16:9` + Carrousel `4:5` + Miniature, Fact-Checking (`Brave Search` + `pgvector` RAG) + calques citation | `10`, `11` |
 | **Phase 4 : Collab Agence, Ingestion & Billing** | **S12–S15** | Review Frame.io-like + gate `approved`, Scheduler/Publish OAuth, Ingestion RSS/Notion/Slack/Webhooks (`Draft-first`), Stripe & Crédits | `12`, `13`, `14`, `15` |
 

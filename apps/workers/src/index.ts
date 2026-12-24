@@ -104,9 +104,68 @@ export async function runSegmentedRenderJob(
   };
 }
 
+export const MAX_AB_HOOKS = 3;
+
 export interface AbHookVariantInput {
   label: "A" | "B" | "C";
   hookText: string;
+}
+
+export interface AbHooksCheckpoint {
+  cachedBodyUrl?: string;
+  completedHooks: Partial<Record<"A" | "B" | "C", AbHookRenderedVariant>>;
+  generatedUrls: string[];
+}
+
+export class NonRetryablePipelineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NonRetryablePipelineError";
+  }
+}
+
+export function isTransientError(err: unknown): boolean {
+  if (err instanceof NonRetryablePipelineError) return false;
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes("429") ||
+    msg.includes("502") ||
+    msg.includes("503") ||
+    msg.includes("504") ||
+    msg.includes("timeout") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout") ||
+    msg.includes("transient")
+  );
+}
+
+export async function withBoundedRetry<T>(
+  fn: () => Promise<T>,
+  options: { maxAttempts?: number; backoffMs?: number } = {},
+): Promise<T> {
+  const maxAttempts = Math.min(options.maxAttempts ?? 3, 3);
+  const backoffMs = options.backoffMs ?? 250;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (!isTransientError(err) || attempt >= maxAttempts) {
+        throw err;
+      }
+      if (backoffMs > 0) {
+        await new Promise<void>((resolve) => {
+          (globalThis as unknown as { setTimeout: (cb: () => void, ms: number) => void }).setTimeout(
+            resolve,
+            backoffMs * attempt,
+          );
+        });
+      }
+    }
+  }
+  throw lastError;
 }
 
 export interface RunAbHooksSegmentedInput {
@@ -117,6 +176,9 @@ export interface RunAbHooksSegmentedInput {
   pulidEmbeddingRef?: string | null;
   tier?: ProviderTier;
   router?: ProviderRouter;
+  checkpoint?: AbHooksCheckpoint;
+  maxAttemptsPerStep?: number;
+  retryBackoffMs?: number;
   concatWithFfmpeg?: (introUrl: string, bodyUrl: string, label: "A" | "B" | "C") => Promise<string>;
 }
 
@@ -132,15 +194,29 @@ export interface RunAbHooksSegmentedResult {
   variants: AbHookRenderedVariant[];
   introGpuCallsMade: number;
   bodyGpuCallsMade: number;
+  checkpoint: AbHooksCheckpoint;
 }
 
 export async function runAbHooksSegmentedRender(
   input: RunAbHooksSegmentedInput,
 ): Promise<RunAbHooksSegmentedResult> {
+  if (input.hooks.length === 0 || input.hooks.length > MAX_AB_HOOKS) {
+    throw new NonRetryablePipelineError(`hooks count must be between 1 and ${MAX_AB_HOOKS}`);
+  }
+
   const router = input.router ?? createDefaultProviderRouter();
   const tier = input.tier ?? "open_source";
   const voiceProvider = router.getVoiceProvider(tier);
   const avatarProvider = router.getAvatarProvider(tier);
+  const retryOpts = {
+    maxAttempts: input.maxAttemptsPerStep ?? 3,
+    backoffMs: input.retryBackoffMs ?? 0,
+  };
+
+  const checkpoint: AbHooksCheckpoint = input.checkpoint ?? {
+    completedHooks: {},
+    generatedUrls: [],
+  };
 
   const introTemplate =
     input.sceneGraph.segments.find((s) => s.role === "intro") ?? input.sceneGraph.segments[0];
@@ -149,21 +225,28 @@ export async function runAbHooksSegmentedRender(
   let introGpuCallsMade = 0;
   let bodyGpuCallsMade = 0;
 
-  let cachedBodyUrl = bodySegments.find((s) => s.avatarVideoUrl)?.avatarVideoUrl ?? "";
+  let cachedBodyUrl =
+    checkpoint.cachedBodyUrl ?? (bodySegments.find((s) => s.avatarVideoUrl)?.avatarVideoUrl ?? "");
+
   if (!input.bodyAlreadyRendered && !cachedBodyUrl && bodySegments.length > 0) {
     for (const seg of bodySegments) {
-      const voice = await voiceProvider.synthesize({
-        text: seg.scriptText,
-        language: input.sceneGraph.language,
-      });
+      const voice = await withBoundedRetry(
+        () => voiceProvider.synthesize({ text: seg.scriptText, language: input.sceneGraph.language }),
+        retryOpts,
+      );
       if (!seg.skipLipSyncOnFullBroll) {
-        const avatar = await avatarProvider.renderTalkingHead({
-          characterBaseImageUrl:
-            input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
-          pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
-          audioUrl: voice.audioUrl,
-        });
+        const avatar = await withBoundedRetry(
+          () =>
+            avatarProvider.renderTalkingHead({
+              characterBaseImageUrl:
+                input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
+              pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
+              audioUrl: voice.audioUrl,
+            }),
+          retryOpts,
+        );
         cachedBodyUrl = avatar.videoUrl;
+        checkpoint.generatedUrls.push(avatar.videoUrl);
         bodyGpuCallsMade += 1;
       }
     }
@@ -171,36 +254,55 @@ export async function runAbHooksSegmentedRender(
   if (!cachedBodyUrl) {
     cachedBodyUrl = `https://r2.sceneflow.local/renders/${input.sceneGraph.projectId}-body-cached.mp4`;
   }
+  checkpoint.cachedBodyUrl = cachedBodyUrl;
 
   const variants: AbHookRenderedVariant[] = [];
   for (const hook of input.hooks) {
-    const voice = await voiceProvider.synthesize({
-      text: hook.hookText,
-      language: input.sceneGraph.language,
-    });
+    const alreadyDone = checkpoint.completedHooks[hook.label];
+    if (alreadyDone) {
+      // Resume from checkpoint: skip already-completed external GPU/FFmpeg steps
+      variants.push(alreadyDone);
+      continue;
+    }
+
+    const voice = await withBoundedRetry(
+      () => voiceProvider.synthesize({ text: hook.hookText, language: input.sceneGraph.language }),
+      retryOpts,
+    );
 
     let introRenderUrl = `https://r2.sceneflow.local/renders/${input.sceneGraph.projectId}-intro-${hook.label}.mp4`;
     if (!introTemplate?.skipLipSyncOnFullBroll) {
-      const avatar = await avatarProvider.renderTalkingHead({
-        characterBaseImageUrl:
-          input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
-        pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
-        audioUrl: voice.audioUrl,
-      });
+      const avatar = await withBoundedRetry(
+        () =>
+          avatarProvider.renderTalkingHead({
+            characterBaseImageUrl:
+              input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
+            pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
+            audioUrl: voice.audioUrl,
+          }),
+        retryOpts,
+      );
       introRenderUrl = avatar.videoUrl;
+      checkpoint.generatedUrls.push(introRenderUrl);
       introGpuCallsMade += 1;
     }
 
     const concatenatedRenderUrl = input.concatWithFfmpeg
-      ? await input.concatWithFfmpeg(introRenderUrl, cachedBodyUrl, hook.label)
+      ? await withBoundedRetry(
+          () => input.concatWithFfmpeg!(introRenderUrl, cachedBodyUrl, hook.label),
+          retryOpts,
+        )
       : `https://r2.sceneflow.local/renders/${input.sceneGraph.projectId}-hook-${hook.label}-${Date.now()}.mp4`;
 
-    variants.push({
+    checkpoint.generatedUrls.push(concatenatedRenderUrl);
+    const completed: AbHookRenderedVariant = {
       label: hook.label,
       hookText: hook.hookText,
       introRenderUrl,
       concatenatedRenderUrl,
-    });
+    };
+    checkpoint.completedHooks[hook.label] = completed;
+    variants.push(completed);
   }
 
   return {
@@ -208,5 +310,6 @@ export async function runAbHooksSegmentedRender(
     variants,
     introGpuCallsMade,
     bodyGpuCallsMade,
+    checkpoint,
   };
 }

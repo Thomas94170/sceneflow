@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import {
+  commitAbHooksVariants,
   createProjectWithInitialVariant,
   getProjectById,
   getWorkspaceById,
@@ -8,8 +9,9 @@ import {
   listDirectorRulesByWorkspace,
   listProjectsByWorkspace,
   listProjectVariants,
-  recordAbHooksVariantsAndDeductCredits,
   recordProjectRenderAndDeductCredits,
+  refundReservedCredits,
+  reserveCreditsForJob,
   updateProjectSceneGraph,
   type DrizzleDb,
 } from "@sceneflow/db";
@@ -20,13 +22,32 @@ import {
   type AspectRatio,
   type LanguageCode,
 } from "@sceneflow/timeline-schema";
-import { runAbHooksSegmentedRender, runSegmentedRenderJob } from "@sceneflow/workers";
+import {
+  NonRetryablePipelineError,
+  runAbHooksSegmentedRender,
+  runSegmentedRenderJob,
+  type AbHooksCheckpoint,
+} from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
+import { checkRateLimit } from "./rate-limit";
+import { getStorageCleaner, type StorageCleaner } from "./storage";
 import { isValidHttpUrl, isValidUuid } from "./validation";
 
 interface ProjectDeps {
   db?: DrizzleDb;
   router?: ProviderRouter;
+  storageCleaner?: StorageCleaner;
+  abHooksCheckpoint?: AbHooksCheckpoint;
+  retryBackoffMs?: number;
+}
+
+const abHooksIdempotencyCache = new Map<
+  string,
+  { status: "in_flight" } | { status: "done"; payload: Record<string, unknown> }
+>();
+
+export function resetAbHooksIdempotencyForTests(): void {
+  abHooksIdempotencyCache.clear();
 }
 
 function mapAspectRatioToVariantFormat(
@@ -329,10 +350,15 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
 }
 
 export async function handleCreateAbHooks(req: Request, projectId: string, deps: ProjectDeps = {}) {
+  let idempotencyCacheKey: string | null = null;
+  let reservedWorkspaceId: string | null = null;
+  const segmentedCreditCost = 1;
+
   try {
     const body = (await req.json()) as {
       workspaceId?: string;
       userId?: string;
+      idempotencyKey?: string;
       hooks?: Array<{ label: "A" | "B" | "C"; hookText: string }>;
     };
     const userId = body.userId ?? req.headers.get("x-user-id");
@@ -344,19 +370,40 @@ export async function handleCreateAbHooks(req: Request, projectId: string, deps:
       );
     }
 
+    const rl = checkRateLimit(`ab-hooks:${body.workspaceId}`, 5, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Too many A/B hook requests" }, { status: 429 });
+    }
+
+    const idempotencyKey = body.idempotencyKey ?? req.headers.get("x-idempotency-key");
+    if (idempotencyKey) {
+      idempotencyCacheKey = `${projectId}:${idempotencyKey}`;
+      const existing = abHooksIdempotencyCache.get(idempotencyCacheKey);
+      if (existing?.status === "in_flight") {
+        return NextResponse.json({ error: "A/B hook generation already in progress" }, { status: 409 });
+      }
+      if (existing?.status === "done") {
+        return NextResponse.json(existing.payload, { status: 201 });
+      }
+      abHooksIdempotencyCache.set(idempotencyCacheKey, { status: "in_flight" });
+    }
+
     const db = deps.db ?? (await getRuntimeDb());
     const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
     if (!allowed) {
+      if (idempotencyCacheKey) abHooksIdempotencyCache.delete(idempotencyCacheKey);
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const project = await getProjectById(db, projectId);
     if (!project || project.workspaceId !== body.workspaceId) {
+      if (idempotencyCacheKey) abHooksIdempotencyCache.delete(idempotencyCacheKey);
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
     const parsed = SceneGraphSchema.safeParse(project.sceneGraphJson);
     if (!parsed.success) {
+      if (idempotencyCacheKey) abHooksIdempotencyCache.delete(idempotencyCacheKey);
       return NextResponse.json(
         { error: "Invalid SceneGraph on project", details: parsed.error.flatten() },
         { status: 400 },
@@ -373,47 +420,86 @@ export async function handleCreateAbHooks(req: Request, projectId: string, deps:
             { label: "C" as const, hookText: `3-second secret: ${baseIntro}` },
           ];
 
-    const workspace = await getWorkspaceById(db, body.workspaceId);
-    const segmentedCreditCost = 1;
-    if (!workspace || workspace.creditBalance < segmentedCreditCost) {
-      return NextResponse.json({ error: "Insufficient credits" }, { status: 402 });
-    }
+    // Atomic credit reservation BEFORE calling external GPU APIs (prevents concurrent overspend)
+    const debitedWorkspace = await reserveCreditsForJob(db, {
+      workspaceId: body.workspaceId,
+      creditCost: segmentedCreditCost,
+      reason: `ab_hooks_reserve:${projectId}`,
+    });
+    reservedWorkspaceId = body.workspaceId;
 
     const existingVariants = await listProjectVariants(db, projectId);
     const bodyAlreadyRendered =
       existingVariants.some((v) => Boolean(v.renderUrl)) ||
       parsed.data.segments.some((s) => s.role === "body" && Boolean(s.avatarVideoUrl));
 
-    const rendered = await runAbHooksSegmentedRender({
-      sceneGraph: parsed.data,
-      hooks,
-      bodyAlreadyRendered,
-      router: deps.router,
-    });
+    const checkpoint: AbHooksCheckpoint = deps.abHooksCheckpoint ?? {
+      completedHooks: {},
+      generatedUrls: [],
+    };
+
+    let rendered;
+    try {
+      rendered = await runAbHooksSegmentedRender({
+        sceneGraph: parsed.data,
+        hooks,
+        bodyAlreadyRendered,
+        router: deps.router,
+        checkpoint,
+        retryBackoffMs: deps.retryBackoffMs ?? 0,
+      });
+    } catch (renderErr) {
+      // Compensation: clean partial R2 files and refund reserved credit
+      const cleaner = deps.storageCleaner ?? getStorageCleaner();
+      for (const url of checkpoint.generatedUrls) {
+        await cleaner.deleteObject(url);
+      }
+      await refundReservedCredits(db, {
+        workspaceId: body.workspaceId,
+        creditCost: segmentedCreditCost,
+        reason: `ab_hooks_refund:${projectId}`,
+      });
+      reservedWorkspaceId = null;
+      if (idempotencyCacheKey) abHooksIdempotencyCache.delete(idempotencyCacheKey);
+
+      const errMsg = renderErr instanceof Error ? renderErr.message : "GPU render failed";
+      const errStatus = renderErr instanceof NonRetryablePipelineError ? 400 : 502;
+      return NextResponse.json({ error: errMsg, refunded: true }, { status: errStatus });
+    }
 
     const format = mapAspectRatioToVariantFormat(parsed.data.aspectRatio);
-    const recorded = await recordAbHooksVariantsAndDeductCredits(db, {
-      workspaceId: body.workspaceId,
+    const variants = await commitAbHooksVariants(db, {
       projectId,
       format,
       variants: rendered.variants.map((v) => ({
         label: v.label,
         renderUrl: v.concatenatedRenderUrl,
       })),
-      creditCost: segmentedCreditCost,
     });
 
-    return NextResponse.json(
-      {
-        variants: recorded.variants,
-        renderedHooks: rendered.variants,
-        introGpuCallsMade: rendered.introGpuCallsMade,
-        bodyGpuCallsMade: rendered.bodyGpuCallsMade,
-        creditBalance: recorded.workspace.creditBalance,
-      },
-      { status: 201 },
-    );
+    const responsePayload = {
+      variants,
+      renderedHooks: rendered.variants,
+      introGpuCallsMade: rendered.introGpuCallsMade,
+      bodyGpuCallsMade: rendered.bodyGpuCallsMade,
+      creditBalance: debitedWorkspace.creditBalance,
+    };
+
+    if (idempotencyCacheKey) {
+      abHooksIdempotencyCache.set(idempotencyCacheKey, { status: "done", payload: responsePayload });
+    }
+
+    return NextResponse.json(responsePayload, { status: 201 });
   } catch (err) {
+    if (reservedWorkspaceId) {
+      const db = deps.db ?? (await getRuntimeDb());
+      await refundReservedCredits(db, {
+        workspaceId: reservedWorkspaceId,
+        creditCost: segmentedCreditCost,
+        reason: `ab_hooks_refund:${projectId}`,
+      });
+    }
+    if (idempotencyCacheKey) abHooksIdempotencyCache.delete(idempotencyCacheKey);
     const message = err instanceof Error ? err.message : "Failed to generate A/B hooks";
     const status = message === "Insufficient credits" ? 402 : 400;
     return NextResponse.json({ error: message }, { status });

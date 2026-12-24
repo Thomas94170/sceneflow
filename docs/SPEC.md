@@ -10,6 +10,7 @@ Creators, agencies, newsrooms, and B2B teams struggle to scale video production 
 3. Retention curve overlaid on the timeline (YouTube OAuth + Vision AI screenshot import) feeding explicit, editable rules back into the `Director`.
 4. Automated fact-checking (`Brave Search API` + `pgvector` RAG) with toggleable on-screen citation overlays.
 5. Multi-repurposing (`9:16`, `16:9`, `4:5` carousel, `16:9` thumbnail), Frame.io-like review links with approval gates, and `Draft-first` RSS/Notion/Slack/Webhook ingestion.
+6. **Custom Video Upload + Avatar Medallion (PiP)** : Direct browser-to-R2 presigned upload (`.mp4`/`.mov`/`.webm`, max 100 MB / 3 min) from `/projects/new` or `/projects/[id]/edit`, with per-segment PiP medallion presets (`circle` / `rounded_rect`, corner position, size `S`/`M`/`L`, show/hide toggle), configurable audio mix (`mute`, `duck_20db`, `original_only`), auto loop/trim + `startOffsetSec`, and `cover` vs `contain` (blurred background) aspect adaptation.
 
 ## User Stories
 1. As a new user, I want to sign up and pick a Playbook (`creator`, `agency`, `newsroom`, `business`), so that my workspace starts with the right defaults.
@@ -28,6 +29,11 @@ Creators, agencies, newsrooms, and B2B teams struggle to scale video production 
 - **Design System**: Clean Light Marketing (`/`, `/pricing`, `/review/[token]`) + Dark-First Studio (`/dashboard`, `/projects/[id]/*`, `/analytics`).
 - **GPU Cost Optimization**: Skip lip-sync GPU computation whenever `skipLipSyncOnFullBroll` is true on a segment.
 - **Draft-First Safety**: External triggers never auto-spend GPU credits beyond `auto_render_monthly_cap`.
+- **Resumable Step-Checkpointing & Saga Reliability**: All multi-step external API / GPU pipelines (e.g. A/B Hooks, segmented renders) must:
+  1. Reserve credits atomically *before* calling external APIs and refund on permanent failure (all-or-nothing DB state).
+  2. Enforce `idempotencyKey` + HTTP rate limiting + hard per-job GPU call caps (preventing double-click or infinite-loop billing).
+  3. Use bounded retries (`maxAttempts = 3`) on transient errors only (`429`/`5xx`/timeout) and `0` retries on `4xx` deterministic errors.
+  4. Persist step-level checkpoints so resuming after a crash continues from the failed step without re-paying already-completed external API calls.
 
 ## Testing Decisions (Zero Regression Policy)
 Every ticket must ship with tests across all applicable layers, and CI (`GitHub Actions`) blocks merge on any failure:

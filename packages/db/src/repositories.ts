@@ -335,6 +335,93 @@ export async function recordProjectRenderAndDeductCredits(
   });
 }
 
+export async function reserveCreditsForJob(
+  db: DrizzleDb,
+  input: { workspaceId: string; creditCost: number; reason: string },
+) {
+  return db.transaction(async (tx) => {
+    const [debitedWorkspace] = await tx
+      .update(schema.workspaces)
+      .set({
+        creditBalance: sql`${schema.workspaces.creditBalance} - ${input.creditCost}`,
+      })
+      .where(
+        and(
+          eq(schema.workspaces.id, input.workspaceId),
+          gte(schema.workspaces.creditBalance, input.creditCost),
+        ),
+      )
+      .returning();
+
+    if (!debitedWorkspace) {
+      throw new Error("Insufficient credits");
+    }
+
+    await tx.insert(schema.creditLedger).values({
+      workspaceId: input.workspaceId,
+      delta: -input.creditCost,
+      reason: input.reason,
+    });
+
+    return debitedWorkspace;
+  });
+}
+
+export async function refundReservedCredits(
+  db: DrizzleDb,
+  input: { workspaceId: string; creditCost: number; reason: string },
+) {
+  return db.transaction(async (tx) => {
+    const [refundedWorkspace] = await tx
+      .update(schema.workspaces)
+      .set({
+        creditBalance: sql`${schema.workspaces.creditBalance} + ${input.creditCost}`,
+      })
+      .where(eq(schema.workspaces.id, input.workspaceId))
+      .returning();
+
+    await tx.insert(schema.creditLedger).values({
+      workspaceId: input.workspaceId,
+      delta: input.creditCost,
+      reason: input.reason,
+    });
+
+    return refundedWorkspace;
+  });
+}
+
+export async function commitAbHooksVariants(
+  db: DrizzleDb,
+  input: {
+    projectId: string;
+    format: "9:16" | "16:9" | "carousel_4_5" | "thumbnail_16_9";
+    variants: Array<{ label: "A" | "B" | "C"; renderUrl: string }>;
+  },
+) {
+  return db.transaction(async (tx) => {
+    await tx
+      .delete(schema.projectVariants)
+      .where(
+        and(
+          eq(schema.projectVariants.projectId, input.projectId),
+          eq(schema.projectVariants.format, input.format),
+        ),
+      );
+
+    return tx
+      .insert(schema.projectVariants)
+      .values(
+        input.variants.map((v) => ({
+          projectId: input.projectId,
+          variantLabel: v.label,
+          format: input.format,
+          renderUrl: v.renderUrl,
+        })),
+      )
+      .returning();
+  });
+}
+
 export async function recordAbHooksVariantsAndDeductCredits(
   db: DrizzleDb,
   input: {
