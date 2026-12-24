@@ -1,0 +1,22 @@
+:root {
+  --bg-light: #ffffff;
+  --bg-subtle: #fafafa;
+  --text-primary: #09090b;
+  --text-secondary: #52525b;
+  --border-light: #e4e4e7;
+  --accent-indigo: #6366f1;
+  --accent-emerald: #10b981;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg-light);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
