@@ -32,9 +32,14 @@ describe("SceneFlow Landing, Multilingual Medallion, Signup & Onboarding E2E", (
     cy.url().should("include", "/dashboard");
     cy.contains("SceneFlow Studio").should("be.visible");
 
-    // Ticket 04: Navigate to Library Characters
+    // Ticket 04 & 05: Navigate to Library Characters & Brand Kit
     cy.contains("Open Library Characters").click();
     cy.url().should("include", "/library/characters");
     cy.contains("Library — Characters & Multilingual Voices").should("be.visible");
+    cy.contains("Back to Studio").click();
+
+    cy.contains("Brand Kit & C2PA").click();
+    cy.url().should("include", "/library/brand");
+    cy.contains("Library — Brand Kit & C2PA Trust").should("be.visible");
   });
 });
