@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 import type { SceneGraph } from "@sceneflow/timeline-schema";
 
@@ -24,8 +24,10 @@ export default function RepurposePackPage({
   const [sceneGraph, setSceneGraph] = useState<SceneGraph | null>(null);
   const [variants, setVariants] = useState<RepurposedVariant[]>([]);
   const [activeTab, setActiveTab] = useState<PreviewTab>("9:16");
+  const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (!selected) return;
@@ -88,8 +90,21 @@ export default function RepurposePackPage({
     }
   }
 
-  const introText = sceneGraph?.segments?.find((s) => s.role === "intro")?.scriptText ?? projectTitle;
+  const introSeg = sceneGraph?.segments?.find((s) => s.role === "intro");
   const bodySegments = sceneGraph?.segments?.filter((s) => s.role === "body") ?? [];
+  const introText = introSeg?.scriptText ?? projectTitle;
+  const previewVideoUrl =
+    bodySegments.find((s) => s.brollMediaUrl)?.brollMediaUrl ?? introSeg?.brollMediaUrl ?? null;
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !previewVideoUrl) return;
+    if (playing) {
+      void el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  }, [playing, previewVideoUrl, activeTab]);
 
   return (
     <div style={{ minHeight: "100vh", background: "#09090b", color: "#fafafa", padding: 32 }}>
@@ -179,22 +194,54 @@ export default function RepurposePackPage({
           }}
         >
           {activeTab === "9:16" && (
-            <div style={{ width: 220, aspectRatio: "9 / 16", background: "#18181b", border: "1px solid #3f3f46", borderRadius: 12, padding: 16, display: "grid", placeItems: "center", textAlign: "center" }}>
-              <div>
-                <div style={{ fontSize: 11, color: "#818cf8", marginBottom: 6 }}>9:16 VERTICAL</div>
-                <div style={{ fontWeight: 700 }}>{introText}</div>
+            <div style={{ position: "relative", overflow: "hidden", width: 240, aspectRatio: "9 / 16", background: "#18181b", border: "1px solid #3f3f46", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", textAlign: "center" }}>
+              {previewVideoUrl && (
+                <video
+                  ref={videoRef}
+                  src={previewVideoUrl}
+                  preload="auto"
+                  muted
+                  loop
+                  playsInline
+                  style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", opacity: 0.85, pointerEvents: "none" }}
+                />
+              )}
+              <div style={{ position: "relative", zIndex: 2, fontSize: 11, color: "#818cf8" }}>9:16 VERTICAL</div>
+              <div style={{ position: "relative", zIndex: 2, fontWeight: 700, textShadow: "0 1px 6px #000" }}>{introText}</div>
+              <div style={{ position: "relative", zIndex: 2, display: "flex", justifyContent: "center" }}>
+                {previewVideoUrl && (
+                  <button type="button" onClick={() => setPlaying((p) => !p)} style={{ padding: "5px 12px", borderRadius: 6, border: "none", background: "#fafafa", color: "#09090b", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
+                    {playing ? "Pause" : "Play Video"}
+                  </button>
+                )}
               </div>
             </div>
           )}
 
           {activeTab === "16:9" && (
-            <div style={{ width: "100%", maxWidth: 560, aspectRatio: "16 / 9", background: "linear-gradient(135deg, #1e1b4b, #18181b)", border: "1px solid #3f3f46", borderRadius: 12, padding: 20, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16 }}>
-              <div style={{ flex: 1 }}>
+            <div style={{ position: "relative", overflow: "hidden", width: "100%", maxWidth: 560, aspectRatio: "16 / 9", background: "linear-gradient(135deg, #1e1b4b, #18181b)", border: "1px solid #3f3f46", borderRadius: 12, padding: 20, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16 }}>
+              {previewVideoUrl && (
+                <video
+                  ref={videoRef}
+                  src={previewVideoUrl}
+                  preload="auto"
+                  muted
+                  loop
+                  playsInline
+                  style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", opacity: 0.65, pointerEvents: "none" }}
+                />
+              )}
+              <div style={{ position: "relative", zIndex: 2, flex: 1 }}>
                 <div style={{ fontSize: 11, color: "#818cf8", marginBottom: 6 }}>16:9 SLIDES + AVATAR MEDALLION</div>
-                <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{introText}</div>
-                <div style={{ fontSize: 13, color: "#d4d4d8" }}>{bodySegments[0]?.scriptText ?? ""}</div>
+                <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8, textShadow: "0 1px 6px #000" }}>{introText}</div>
+                <div style={{ fontSize: 13, color: "#d4d4d8", textShadow: "0 1px 6px #000" }}>{bodySegments[0]?.scriptText ?? ""}</div>
+                {previewVideoUrl && (
+                  <button type="button" onClick={() => setPlaying((p) => !p)} style={{ marginTop: 10, padding: "5px 12px", borderRadius: 6, border: "none", background: "#fafafa", color: "#09090b", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
+                    {playing ? "Pause" : "Play Video"}
+                  </button>
+                )}
               </div>
-              <div style={{ width: 96, height: 96, borderRadius: 999, border: "2px solid #818cf8", background: "#312e81", display: "grid", placeItems: "center", fontSize: 11, fontWeight: 700 }}>
+              <div style={{ position: "relative", zIndex: 2, width: 96, height: 96, borderRadius: 999, border: "2px solid #818cf8", background: "#312e81", display: "grid", placeItems: "center", fontSize: 11, fontWeight: 700 }}>
                 Avatar
               </div>
             </div>
