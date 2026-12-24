@@ -2,12 +2,12 @@
 
 **Module:** Library & Provider Router
 **Blocked by:** 02
-**Status:** ready-for-agent
+**Status:** done
 
 **What to build:**
 `/library/characters` CRUD + serverless GPU adapters (`Flux.1 + PuLID` character sheet generation and `Kokoro / Fish Speech / CosyVoice2` voice preview) behind `ProviderRouter`.
 
 **Acceptance criteria:**
-- [ ] `POST /api/library/characters` & `DELETE /api/library/characters/[id]` persist and clean up `library_characters` + R2 assets.
-- [ ] Unit tests on `ProviderRouter` tier switching (`open_source` vs `premium`).
-- [ ] Integration tests verify HTTP CRUD + DB state + rejection of unauthorized workspace access.
+- [x] `POST /api/library/characters` & `DELETE /api/library/characters/[id]` persist and clean up `library_characters` + R2 assets.
+- [x] Unit tests on `ProviderRouter` tier switching (`open_source` vs `premium`).
+- [x] Integration tests verify HTTP CRUD + DB state + rejection of unauthorized workspace access.

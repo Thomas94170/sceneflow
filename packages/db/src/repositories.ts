@@ -1,3 +1,4 @@
+import { and, eq } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import * as schema from "./schema";
@@ -70,4 +71,53 @@ export async function createWorkspaceWithPlaybook(
 
     return { workspace, member, rules };
   });
+}
+
+export async function isWorkspaceMember(db: DrizzleDb, workspaceId: string, userId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: schema.workspaceMembers.id })
+    .from(schema.workspaceMembers)
+    .where(and(eq(schema.workspaceMembers.workspaceId, workspaceId), eq(schema.workspaceMembers.userId, userId)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function listCharactersByWorkspace(db: DrizzleDb, workspaceId: string) {
+  return db
+    .select()
+    .from(schema.libraryCharacters)
+    .where(eq(schema.libraryCharacters.workspaceId, workspaceId));
+}
+
+export async function createCharacter(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    name: string;
+    baseImageUrl: string;
+    pulidEmbeddingRef?: string | null;
+    voiceProviderConfig?: Record<string, unknown>;
+    consentVerificationUrl?: string | null;
+  },
+) {
+  const [created] = await db
+    .insert(schema.libraryCharacters)
+    .values({
+      workspaceId: input.workspaceId,
+      name: input.name,
+      baseImageUrl: input.baseImageUrl,
+      pulidEmbeddingRef: input.pulidEmbeddingRef ?? null,
+      voiceProviderConfig: input.voiceProviderConfig ?? {},
+      consentVerificationUrl: input.consentVerificationUrl ?? null,
+    })
+    .returning();
+  return created;
+}
+
+export async function deleteCharacterForWorkspace(db: DrizzleDb, characterId: string, workspaceId: string) {
+  const [deleted] = await db
+    .delete(schema.libraryCharacters)
+    .where(and(eq(schema.libraryCharacters.id, characterId), eq(schema.libraryCharacters.workspaceId, workspaceId)))
+    .returning();
+  return deleted ?? null;
 }

@@ -50,6 +50,19 @@ export const workspaceMembers = pgTable("workspace_members", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const libraryCharacters = pgTable("library_characters", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  baseImageUrl: text("base_image_url").notNull(),
+  pulidEmbeddingRef: text("pulid_embedding_ref"),
+  voiceProviderConfig: jsonb("voice_provider_config").notNull().default({}),
+  consentVerificationUrl: text("consent_verification_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const directorRules = pgTable("director_rules", {
   id: uuid("id").defaultRandom().primaryKey(),
   workspaceId: uuid("workspace_id")

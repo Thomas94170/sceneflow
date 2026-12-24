@@ -31,5 +31,10 @@ describe("SceneFlow Landing, Multilingual Medallion, Signup & Onboarding E2E", (
 
     cy.url().should("include", "/dashboard");
     cy.contains("SceneFlow Studio").should("be.visible");
+
+    // Ticket 04: Navigate to Library Characters
+    cy.contains("Open Library Characters").click();
+    cy.url().should("include", "/library/characters");
+    cy.contains("Library — Characters & Multilingual Voices").should("be.visible");
   });
 });
