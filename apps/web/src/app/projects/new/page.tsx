@@ -24,9 +24,22 @@ interface CreatedResult {
   systemPrompt: string;
 }
 
+interface SavedProject {
+  id: string;
+  title: string;
+  status: string;
+  sceneGraphJson?: {
+    language?: string;
+    aspectRatio?: string;
+    rtl?: boolean;
+    segments?: CompiledSegment[];
+  };
+}
+
 export default function NewProjectPage() {
   const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [characters, setCharacters] = useState<CharacterOption[]>([]);
+  const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
   const [characterId, setCharacterId] = useState("");
   const [title, setTitle] = useState("");
   const [briefText, setBriefText] = useState("");
@@ -40,6 +53,7 @@ export default function NewProjectPage() {
   useEffect(() => {
     if (!selected) {
       setCharacters([]);
+      setSavedProjects([]);
       setCharacterId("");
       return;
     }
@@ -48,15 +62,24 @@ export default function NewProjectPage() {
       userId: selected.userId,
     });
     fetch(`/api/library/characters?${params.toString()}`)
-      .then((r) => r.json())
-      .then((data: { characters?: CharacterOption[] }) => {
-        const list = data.characters ?? [];
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { characters?: CharacterOption[] } | null) => {
+        const list = data?.characters ?? [];
         setCharacters(list);
         setCharacterId(list[0]?.id ?? "");
       })
       .catch(() => {
         setCharacters([]);
         setCharacterId("");
+      });
+
+    fetch(`/api/projects?${params.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { projects?: SavedProject[] } | null) => {
+        setSavedProjects(data?.projects ?? []);
+      })
+      .catch(() => {
+        setSavedProjects([]);
       });
   }, [selected]);
 
@@ -92,6 +115,15 @@ export default function NewProjectPage() {
         return;
       }
       setResult(data);
+      setSavedProjects((prev) => [
+        {
+          id: data.project.id,
+          title: data.project.title,
+          status: data.project.status,
+          sceneGraphJson: data.sceneGraph,
+        },
+        ...prev,
+      ]);
     } catch {
       setError("Network error while compiling brief.");
     } finally {
@@ -278,6 +310,49 @@ export default function NewProjectPage() {
           </aside>
         )}
       </div>
+
+      {savedProjects.length > 0 && (
+        <section style={{ marginTop: 28, maxWidth: 1144 }}>
+          <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 12 }}>
+            Saved Projects in Workspace ({savedProjects.length})
+          </h2>
+          <div style={{ display: "grid", gap: 10 }}>
+            {savedProjects.map((p) => (
+              <div
+                key={p.id}
+                style={{
+                  background: "#111115",
+                  border: "1px solid #27272a",
+                  borderRadius: 10,
+                  padding: 14,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>{p.title}</div>
+                  <div style={{ fontSize: 12, color: "#a1a1aa" }}>
+                    {p.sceneGraphJson?.aspectRatio ?? "9:16"} · {p.sceneGraphJson?.language ?? "en"} ·{" "}
+                    {p.sceneGraphJson?.segments?.length ?? 0} segments
+                  </div>
+                </div>
+                <span
+                  style={{
+                    fontSize: 11,
+                    padding: "3px 8px",
+                    borderRadius: 999,
+                    background: "#27272a",
+                    color: "#d4d4d8",
+                  }}
+                >
+                  {p.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
