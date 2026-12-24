@@ -47,6 +47,9 @@ let cachedEmailProvider: EmailProvider | null = null;
 export function getEmailProvider(): EmailProvider {
   if (cachedEmailProvider) return cachedEmailProvider;
   const apiKey = process.env.RESEND_API_KEY;
-  cachedEmailProvider = apiKey ? new ResendEmailProvider(apiKey) : new InMemoryEmailProvider();
+  cachedEmailProvider =
+    process.env.EMAIL_PROVIDER === "memory" || !apiKey
+      ? new InMemoryEmailProvider()
+      : new ResendEmailProvider(apiKey);
   return cachedEmailProvider;
 }
