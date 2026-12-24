@@ -69,6 +69,7 @@ export async function GET(req: NextRequest) {
         "Accept-Ranges": "bytes",
         "Content-Length": String(chunkSize),
         "Content-Type": contentType,
+        "Cache-Control": "private, max-age=3600",
       },
     });
   }
@@ -80,6 +81,7 @@ export async function GET(req: NextRequest) {
       "Content-Type": contentType,
       "Content-Length": String(fileSize),
       "Accept-Ranges": "bytes",
+      "Cache-Control": "private, max-age=3600",
     },
   });
 }

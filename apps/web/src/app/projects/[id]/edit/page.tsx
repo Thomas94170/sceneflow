@@ -107,16 +107,19 @@ export default function ProjectStudioEditPage({
       void el.play().catch(() => {});
     } else {
       el.pause();
-      const targetSec =
-        Math.max(0, (playheadMs - activeSegment.startMs) / 1000) +
-        (activeSegment.startOffsetSec ?? 0);
-      if (Number.isFinite(el.duration) && el.duration > 0) {
-        el.currentTime = targetSec % el.duration;
-      } else {
-        el.currentTime = targetSec;
-      }
     }
-  }, [playing, playheadMs, activeSegment]);
+  }, [playing, activeSegment?.brollMediaUrl]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !activeSegment?.brollMediaUrl || playing) return;
+    const targetSec =
+      Math.max(0, (playheadMs - activeSegment.startMs) / 1000) +
+      (activeSegment.startOffsetSec ?? 0);
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      el.currentTime = targetSec % el.duration;
+    }
+  }, [playheadMs, playing, activeSegment]);
 
   const activeWord = useMemo(() => {
     if (!activeSegment) return "";
