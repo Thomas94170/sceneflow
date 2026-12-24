@@ -11,15 +11,19 @@
     "cypress:open": "cypress open"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.2.15",
+    "@sceneflow/db": "workspace:*",
     "@sceneflow/director": "workspace:*",
     "@sceneflow/provider-router": "workspace:*",
     "@sceneflow/remotion-templates": "workspace:*",
     "@sceneflow/timeline-schema": "workspace:*",
     "next": "^15.1.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "resend": "^4.1.2"
   },
   "devDependencies": {
+    "@types/jest": "^29.5.14",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
