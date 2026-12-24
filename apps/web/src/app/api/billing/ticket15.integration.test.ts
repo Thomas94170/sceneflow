@@ -54,8 +54,8 @@ describe("Ticket 15 — Stripe Billing, Idempotent Webhooks & Atomic Credit Conc
       data: {
         object: {
           workspaceId,
-          plan: "pro",
-          credits: 200,
+          plan: "growth",
+          credits: 45,
           customerEmail: "client@agency.com",
         },
       },
@@ -97,10 +97,10 @@ describe("Ticket 15 — Stripe Billing, Idempotent Webhooks & Atomic Credit Conc
       emailSent: boolean;
     };
     expect(okBody.deduplicated).toBe(false);
-    expect(okBody.creditBalance).toBe(200);
+    expect(okBody.creditBalance).toBe(45);
     expect(okBody.emailSent).toBe(false);
 
-    // Duplicate event.id -> deduplicated: true, balance stays 200
+    // Duplicate event.id -> deduplicated: true, balance stays 45
     const dupRes = await handleStripeWebhook(
       new Request("http://localhost/api/webhooks/stripe", {
         method: "POST",
@@ -112,7 +112,7 @@ describe("Ticket 15 — Stripe Billing, Idempotent Webhooks & Atomic Credit Conc
     expect(dupRes.status).toBe(200);
     const dupBody = (await dupRes.json()) as { deduplicated: boolean; creditBalance: number };
     expect(dupBody.deduplicated).toBe(true);
-    expect(dupBody.creditBalance).toBe(200);
+    expect(dupBody.creditBalance).toBe(45);
 
     const ledgerRows = await db
       .select()
@@ -173,7 +173,7 @@ describe("Ticket 15 — Stripe Billing, Idempotent Webhooks & Atomic Credit Conc
       new Request("http://localhost/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-forwarded-for": "15.1.1.1" },
-        body: JSON.stringify({ workspaceId: wsId, userId: ownerUserId, plan: "creator", idempotencyKey: "ck-1" }),
+        body: JSON.stringify({ workspaceId: wsId, userId: ownerUserId, plan: "starter", idempotencyKey: "ck-1" }),
       }),
       { db },
     );
@@ -182,7 +182,7 @@ describe("Ticket 15 — Stripe Billing, Idempotent Webhooks & Atomic Credit Conc
       new Request("http://localhost/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-forwarded-for": "15.1.1.1" },
-        body: JSON.stringify({ workspaceId: wsId, userId: ownerUserId, plan: "creator", idempotencyKey: "ck-1" }),
+        body: JSON.stringify({ workspaceId: wsId, userId: ownerUserId, plan: "starter", idempotencyKey: "ck-1" }),
       }),
       { db },
     );
@@ -194,7 +194,7 @@ describe("Ticket 15 — Stripe Billing, Idempotent Webhooks & Atomic Credit Conc
         new Request("http://localhost/api/billing/checkout", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-forwarded-for": "15.1.1.1" },
-          body: JSON.stringify({ workspaceId: wsId, userId: ownerUserId, plan: "creator" }),
+          body: JSON.stringify({ workspaceId: wsId, userId: ownerUserId, plan: "starter" }),
         }),
         { db },
       );
@@ -203,7 +203,7 @@ describe("Ticket 15 — Stripe Billing, Idempotent Webhooks & Atomic Credit Conc
       new Request("http://localhost/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-forwarded-for": "15.1.1.1" },
-        body: JSON.stringify({ workspaceId: wsId, userId: ownerUserId, plan: "creator" }),
+        body: JSON.stringify({ workspaceId: wsId, userId: ownerUserId, plan: "starter" }),
       }),
       { db },
     );

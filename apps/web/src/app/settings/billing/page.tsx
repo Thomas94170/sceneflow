@@ -13,9 +13,9 @@ interface LedgerEntry {
 }
 
 const PLANS = [
-  { id: "creator" as const, name: "Creator", price: "$29/mo", credits: 50 },
-  { id: "pro" as const, name: "Pro", price: "$79/mo", credits: 200 },
-  { id: "agency" as const, name: "Agency", price: "$199/mo", credits: 600 },
+  { id: "starter" as const, name: "Starter", price: "$49/mo", credits: 20 },
+  { id: "growth" as const, name: "Growth", price: "$129/mo", credits: 45 },
+  { id: "agency" as const, name: "Agency", price: "$299/mo", credits: 130 },
 ];
 
 export default function BillingSettingsPage() {
@@ -38,7 +38,7 @@ export default function BillingSettingsPage() {
       .catch(() => setLedger([]));
   }, [selected]);
 
-  async function onSubscribe(plan: "creator" | "pro" | "agency") {
+  async function onSubscribe(plan: "starter" | "growth" | "agency") {
     if (!selected || loadingPlan) return;
     setLoadingPlan(plan);
     setStatus(null);
@@ -58,7 +58,7 @@ export default function BillingSettingsPage() {
         setStatus({ type: "error", text: data.error ?? "Checkout creation failed" });
         return;
       }
-      if (!data.checkoutUrl.includes("cs_test_creator") && !data.checkoutUrl.includes("cs_test_pro") && !data.checkoutUrl.includes("cs_test_agency")) {
+      if (!data.checkoutUrl.includes("cs_test_starter") && !data.checkoutUrl.includes("cs_test_growth") && !data.checkoutUrl.includes("cs_test_agency")) {
         window.location.href = data.checkoutUrl;
         return;
       }

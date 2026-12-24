@@ -17,16 +17,18 @@ import { isValidUuid } from "./validation";
 const DEFAULT_STRIPE_WEBHOOK_SECRET =
   process.env.STRIPE_WEBHOOK_SECRET ?? "whsec_sceneflow_dev_secret";
 
-export const PLAN_CREDITS: Record<"creator" | "pro" | "agency", number> = {
-  creator: 50,
-  pro: 200,
-  agency: 600,
+export type BillingPlanId = "starter" | "growth" | "agency";
+
+export const PLAN_CREDITS: Record<BillingPlanId, number> = {
+  starter: 20,
+  growth: 45,
+  agency: 130,
 };
 
-const PLAN_UNIT_AMOUNT_CENTS: Record<"creator" | "pro" | "agency", number> = {
-  creator: 2900,
-  pro: 7900,
-  agency: 19900,
+const PLAN_UNIT_AMOUNT_CENTS: Record<BillingPlanId, number> = {
+  starter: 4900,
+  growth: 12900,
+  agency: 29900,
 };
 
 function getStripeClient(): Stripe | null {
@@ -41,7 +43,7 @@ interface BillingDeps {
   webhookSecret?: string;
   createCheckoutSession?: (input: {
     workspaceId: string;
-    plan: "creator" | "pro" | "agency";
+    plan: BillingPlanId;
   }) => Promise<{ sessionId: string; checkoutUrl: string }>;
 }
 
@@ -127,7 +129,7 @@ export async function handleCreateCheckoutSession(req: Request, deps: BillingDep
     const body = (await req.json()) as {
       workspaceId?: string;
       userId?: string;
-      plan?: "creator" | "pro" | "agency";
+      plan?: BillingPlanId;
       idempotencyKey?: string;
     };
     const userId = body.userId ?? req.headers.get("x-user-id");
@@ -140,7 +142,7 @@ export async function handleCreateCheckoutSession(req: Request, deps: BillingDep
       !isValidUuid(body.workspaceId)
     ) {
       return NextResponse.json(
-        { error: "Valid workspaceId, userId, and plan (creator|pro|agency) are required" },
+        { error: "Valid workspaceId, userId, and plan (starter|growth|agency) are required" },
         { status: 400 },
       );
     }
@@ -227,11 +229,11 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
       data?: {
         object?: {
           workspaceId?: string;
-          plan?: "creator" | "pro" | "agency";
+          plan?: BillingPlanId;
           credits?: number;
           customerEmail?: string;
           customer_details?: { email?: string | null };
-          metadata?: { workspaceId?: string; plan?: "creator" | "pro" | "agency"; credits?: string };
+          metadata?: { workspaceId?: string; plan?: BillingPlanId; credits?: string };
         };
       };
     };
@@ -260,7 +262,7 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
       return NextResponse.json({ error: "Invalid workspaceId in Stripe event" }, { status: 400 });
     }
 
-    const plan = obj.plan ?? obj.metadata?.plan ?? "creator";
+    const plan = obj.plan ?? obj.metadata?.plan ?? "starter";
     const metaCredits = obj.metadata?.credits ? Number(obj.metadata.credits) : undefined;
     const creditsToAdd =
       typeof obj.credits === "number" && obj.credits > 0
