@@ -7,12 +7,29 @@ import type { SceneGraph, SceneSegment } from "@sceneflow/timeline-schema";
 
 type WordTimestamp = SceneSegment["words"][number];
 
+export const MAX_RENDER_SEGMENTS = 30;
+
+export interface RenderSegmentCheckpointEntry {
+  segment: SceneSegment;
+  avatarCallsMade: number;
+  lipSyncSkippedCount: number;
+  pipMedallionCount: number;
+}
+
+export interface RenderJobCheckpoint {
+  completedSegments: Record<string, RenderSegmentCheckpointEntry>;
+  generatedUrls: string[];
+}
+
 export interface RunSegmentedRenderInput {
   sceneGraph: SceneGraph;
   characterBaseImageUrl?: string;
   pulidEmbeddingRef?: string | null;
   tier?: ProviderTier;
   router?: ProviderRouter;
+  checkpoint?: RenderJobCheckpoint;
+  maxAttemptsPerStep?: number;
+  retryBackoffMs?: number;
   uploadToR2?: (key: string) => Promise<string>;
 }
 
@@ -24,6 +41,7 @@ export interface RunSegmentedRenderResult {
   lipSyncSkippedCount: number;
   pipMedallionCount: number;
   updatedSceneGraph: SceneGraph;
+  checkpoint: RenderJobCheckpoint;
 }
 
 export function alignWordsToTimeline(
@@ -45,10 +63,22 @@ export function alignWordsToTimeline(
 export async function runSegmentedRenderJob(
   input: RunSegmentedRenderInput,
 ): Promise<RunSegmentedRenderResult> {
+  if (input.sceneGraph.segments.length === 0 || input.sceneGraph.segments.length > MAX_RENDER_SEGMENTS) {
+    throw new NonRetryablePipelineError(`Segment count must be between 1 and ${MAX_RENDER_SEGMENTS}`);
+  }
+
   const router = input.router ?? createDefaultProviderRouter();
   const tier = input.tier ?? "open_source";
   const voiceProvider = router.getVoiceProvider(tier);
   const avatarProvider = router.getAvatarProvider(tier);
+  const retryOpts = {
+    maxAttempts: input.maxAttemptsPerStep ?? 3,
+    backoffMs: input.retryBackoffMs ?? 0,
+  };
+  const checkpoint: RenderJobCheckpoint = input.checkpoint ?? {
+    completedSegments: {},
+    generatedUrls: [],
+  };
 
   let avatarCallsMade = 0;
   let lipSyncSkippedCount = 0;
@@ -56,6 +86,15 @@ export async function runSegmentedRenderJob(
   const updatedSegments: SceneSegment[] = [];
 
   for (const segment of input.sceneGraph.segments) {
+    const cached = checkpoint.completedSegments[segment.id];
+    if (cached) {
+      // Resume from checkpoint: skip already-completed external TTS/GPU calls
+      updatedSegments.push(cached.segment);
+      lipSyncSkippedCount += cached.lipSyncSkippedCount;
+      pipMedallionCount += cached.pipMedallionCount;
+      continue;
+    }
+
     const shouldSkipLipSync =
       segment.skipLipSyncOnFullBroll ||
       segment.avatarOverlay?.enabled === false ||
@@ -64,25 +103,43 @@ export async function runSegmentedRenderJob(
     const voice =
       segment.backgroundAudioMode === "original_only"
         ? { audioUrl: segment.audioUrl ?? "", durationMs: segment.endMs - segment.startMs }
-        : await voiceProvider.synthesize({
-            text: segment.scriptText,
-            language: input.sceneGraph.language,
-          });
+        : await withBoundedRetry(
+            () =>
+              voiceProvider.synthesize({
+                text: segment.scriptText,
+                language: input.sceneGraph.language,
+              }),
+            retryOpts,
+          );
 
+    if (voice.audioUrl) checkpoint.generatedUrls.push(voice.audioUrl);
+
+    let segAvatarCalls = 0;
+    let segSkipped = 0;
+    let segPip = 0;
     let avatarVideoUrl = segment.avatarVideoUrl;
+
     if (shouldSkipLipSync) {
       lipSyncSkippedCount += 1;
+      segSkipped = 1;
     } else {
-      const avatar = await avatarProvider.renderTalkingHead({
-        characterBaseImageUrl:
-          input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
-        pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
-        audioUrl: voice.audioUrl,
-      });
+      const avatar = await withBoundedRetry(
+        () =>
+          avatarProvider.renderTalkingHead({
+            characterBaseImageUrl:
+              input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
+            pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
+            audioUrl: voice.audioUrl,
+          }),
+        retryOpts,
+      );
       avatarVideoUrl = avatar.videoUrl;
+      checkpoint.generatedUrls.push(avatar.videoUrl);
       avatarCallsMade += 1;
+      segAvatarCalls = 1;
       if (segment.brollMediaUrl && segment.avatarOverlay?.enabled !== false) {
         pipMedallionCount += 1;
+        segPip = 1;
       }
     }
 
@@ -91,18 +148,26 @@ export async function runSegmentedRenderJob(
         ? segment.words
         : alignWordsToTimeline(segment.scriptText, segment.startMs, segment.endMs);
 
-    updatedSegments.push({
+    const updatedSeg: SceneSegment = {
       ...segment,
       audioUrl: voice.audioUrl || undefined,
       avatarVideoUrl,
       words,
-    });
+    };
+    checkpoint.completedSegments[segment.id] = {
+      segment: updatedSeg,
+      avatarCallsMade: segAvatarCalls,
+      lipSyncSkippedCount: segSkipped,
+      pipMedallionCount: segPip,
+    };
+    updatedSegments.push(updatedSeg);
   }
 
   const r2Key = `renders/${input.sceneGraph.projectId}-${Date.now()}.mp4`;
   const renderUrl = input.uploadToR2
-    ? await input.uploadToR2(r2Key)
+    ? await withBoundedRetry(() => input.uploadToR2!(r2Key), retryOpts)
     : `https://r2.sceneflow.local/${r2Key}`;
+  checkpoint.generatedUrls.push(renderUrl);
 
   return {
     status: "completed",
@@ -115,6 +180,7 @@ export async function runSegmentedRenderJob(
       ...input.sceneGraph,
       segments: updatedSegments,
     },
+    checkpoint,
   };
 }
 

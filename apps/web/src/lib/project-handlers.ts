@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import {
   commitAbHooksVariants,
+  commitProjectRender,
   createProjectWithInitialVariant,
   getProjectById,
   getWorkspaceById,
@@ -9,7 +10,6 @@ import {
   listDirectorRulesByWorkspace,
   listProjectsByWorkspace,
   listProjectVariants,
-  recordProjectRenderAndDeductCredits,
   refundReservedCredits,
   reserveCreditsForJob,
   updateProjectSceneGraph,
@@ -27,6 +27,7 @@ import {
   runAbHooksSegmentedRender,
   runSegmentedRenderJob,
   type AbHooksCheckpoint,
+  type RenderJobCheckpoint,
 } from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
@@ -38,8 +39,19 @@ interface ProjectDeps {
   router?: ProviderRouter;
   storageCleaner?: StorageCleaner;
   abHooksCheckpoint?: AbHooksCheckpoint;
+  renderCheckpoint?: RenderJobCheckpoint;
   retryBackoffMs?: number;
 }
+
+const projectCreateIdempotencyCache = new Map<
+  string,
+  { status: "in_flight" } | { status: "done"; payload: Record<string, unknown> }
+>();
+
+const renderIdempotencyCache = new Map<
+  string,
+  { status: "in_flight" } | { status: "done"; payload: Record<string, unknown> }
+>();
 
 const abHooksIdempotencyCache = new Map<
   string,
@@ -48,6 +60,8 @@ const abHooksIdempotencyCache = new Map<
 
 export function resetAbHooksIdempotencyForTests(): void {
   abHooksIdempotencyCache.clear();
+  projectCreateIdempotencyCache.clear();
+  renderIdempotencyCache.clear();
 }
 
 function mapAspectRatioToVariantFormat(
@@ -84,10 +98,12 @@ export async function handleListProjects(req: Request, deps: ProjectDeps = {}) {
 }
 
 export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) {
+  let idempotencyCacheKey: string | null = null;
   try {
     const body = (await req.json()) as {
       workspaceId?: string;
       userId?: string;
+      idempotencyKey?: string;
       title?: string;
       briefText?: string;
       sourceUrl?: string;
@@ -104,6 +120,24 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         { error: "Valid workspaceId, userId, and title are required" },
         { status: 400 },
       );
+    }
+
+    const rl = checkRateLimit(`projects-create:${body.workspaceId}`, 20, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Too many project creation requests" }, { status: 429 });
+    }
+
+    const idempotencyKey = body.idempotencyKey ?? req.headers.get("x-idempotency-key");
+    if (idempotencyKey) {
+      idempotencyCacheKey = `${body.workspaceId}:${idempotencyKey}`;
+      const existing = projectCreateIdempotencyCache.get(idempotencyCacheKey);
+      if (existing?.status === "in_flight") {
+        return NextResponse.json({ error: "Project creation already in progress" }, { status: 409 });
+      }
+      if (existing?.status === "done") {
+        return NextResponse.json(existing.payload, { status: 201 });
+      }
+      projectCreateIdempotencyCache.set(idempotencyCacheKey, { status: "in_flight" });
     }
 
     const trimmedSourceUrl = body.sourceUrl?.trim();
@@ -207,11 +241,14 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       format: mapAspectRatioToVariantFormat(compiledSceneGraph.aspectRatio),
     });
 
-    return NextResponse.json(
-      { project, variant, sceneGraph: compiledSceneGraph, systemPrompt },
-      { status: 201 },
-    );
+    const responsePayload = { project, variant, sceneGraph: compiledSceneGraph, systemPrompt };
+    if (idempotencyCacheKey) {
+      projectCreateIdempotencyCache.set(idempotencyCacheKey, { status: "done", payload: responsePayload });
+    }
+
+    return NextResponse.json(responsePayload, { status: 201 });
   } catch (err) {
+    if (idempotencyCacheKey) projectCreateIdempotencyCache.delete(idempotencyCacheKey);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create project" },
       { status: 400 },
@@ -303,10 +340,15 @@ export async function handleUpdateProject(req: Request, projectId: string, deps:
 }
 
 export async function handleRenderProject(req: Request, projectId: string, deps: ProjectDeps = {}) {
+  let idempotencyCacheKey: string | null = null;
+  let reservedWorkspaceId: string | null = null;
+  const creditCost = 1;
+
   try {
     const body = (await req.json()) as {
       workspaceId?: string;
       userId?: string;
+      idempotencyKey?: string;
       sceneGraph?: unknown;
     };
     const userId = body.userId ?? req.headers.get("x-user-id");
@@ -318,58 +360,116 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
       );
     }
 
+    const rl = checkRateLimit(`render:${body.workspaceId}`, 10, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Too many render requests" }, { status: 429 });
+    }
+
+    const idempotencyKey = body.idempotencyKey ?? req.headers.get("x-idempotency-key");
+    if (idempotencyKey) {
+      idempotencyCacheKey = `${projectId}:${idempotencyKey}`;
+      const existing = renderIdempotencyCache.get(idempotencyCacheKey);
+      if (existing?.status === "in_flight") {
+        return NextResponse.json({ error: "Render already in progress" }, { status: 409 });
+      }
+      if (existing?.status === "done") {
+        return NextResponse.json(existing.payload, { status: 200 });
+      }
+      renderIdempotencyCache.set(idempotencyCacheKey, { status: "in_flight" });
+    }
+
     const db = deps.db ?? (await getRuntimeDb());
     const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
     if (!allowed) {
+      if (idempotencyCacheKey) renderIdempotencyCache.delete(idempotencyCacheKey);
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const project = await getProjectById(db, projectId);
     if (!project || project.workspaceId !== body.workspaceId) {
+      if (idempotencyCacheKey) renderIdempotencyCache.delete(idempotencyCacheKey);
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
     const rawGraph = body.sceneGraph ?? project.sceneGraphJson;
     const parsed = SceneGraphSchema.safeParse(rawGraph);
     if (!parsed.success) {
+      if (idempotencyCacheKey) renderIdempotencyCache.delete(idempotencyCacheKey);
       return NextResponse.json(
         { error: "Invalid SceneGraph on project", details: parsed.error.flatten() },
         { status: 400 },
       );
     }
 
-    const workspace = await getWorkspaceById(db, body.workspaceId);
-    const creditCost = 1;
-    if (!workspace || workspace.creditBalance < creditCost) {
-      return NextResponse.json({ error: "Insufficient credits" }, { status: 402 });
+    const debitedWorkspace = await reserveCreditsForJob(db, {
+      workspaceId: body.workspaceId,
+      creditCost,
+      reason: `render_reserve:${projectId}`,
+    });
+    reservedWorkspaceId = body.workspaceId;
+
+    const checkpoint: RenderJobCheckpoint = deps.renderCheckpoint ?? {
+      completedSegments: {},
+      generatedUrls: [],
+    };
+
+    let renderResult;
+    try {
+      renderResult = await runSegmentedRenderJob({
+        sceneGraph: parsed.data,
+        router: deps.router,
+        checkpoint,
+        retryBackoffMs: deps.retryBackoffMs ?? 0,
+      });
+    } catch (renderErr) {
+      const cleaner = deps.storageCleaner ?? getStorageCleaner();
+      for (const url of checkpoint.generatedUrls) {
+        await cleaner.deleteObject(url);
+      }
+      await refundReservedCredits(db, {
+        workspaceId: body.workspaceId,
+        creditCost,
+        reason: `render_refund:${projectId}`,
+      });
+      reservedWorkspaceId = null;
+      if (idempotencyCacheKey) renderIdempotencyCache.delete(idempotencyCacheKey);
+
+      const errMsg = renderErr instanceof Error ? renderErr.message : "Render failed";
+      const errStatus = renderErr instanceof NonRetryablePipelineError ? 400 : 502;
+      return NextResponse.json({ error: errMsg, refunded: true }, { status: errStatus });
     }
 
-    const renderResult = await runSegmentedRenderJob({
-      sceneGraph: parsed.data,
-      router: deps.router,
-    });
-
-    const recorded = await recordProjectRenderAndDeductCredits(db, {
-      workspaceId: body.workspaceId,
+    const recorded = await commitProjectRender(db, {
       projectId,
       renderUrl: renderResult.renderUrl,
       sceneGraphJson: renderResult.updatedSceneGraph as unknown as Record<string, unknown>,
-      creditCost,
     });
 
-    return NextResponse.json(
-      {
-        project: recorded.project,
-        variant: recorded.variant,
-        renderUrl: renderResult.renderUrl,
-        avatarCallsMade: renderResult.avatarCallsMade,
-        lipSyncSkippedCount: renderResult.lipSyncSkippedCount,
-        creditBalance: recorded.workspace.creditBalance,
-        sceneGraph: renderResult.updatedSceneGraph,
-      },
-      { status: 200 },
-    );
+    const responsePayload = {
+      project: recorded.project,
+      variant: recorded.variant,
+      renderUrl: renderResult.renderUrl,
+      avatarCallsMade: renderResult.avatarCallsMade,
+      lipSyncSkippedCount: renderResult.lipSyncSkippedCount,
+      creditBalance: debitedWorkspace.creditBalance,
+      sceneGraph: renderResult.updatedSceneGraph,
+    };
+
+    if (idempotencyCacheKey) {
+      renderIdempotencyCache.set(idempotencyCacheKey, { status: "done", payload: responsePayload });
+    }
+
+    return NextResponse.json(responsePayload, { status: 200 });
   } catch (err) {
+    if (reservedWorkspaceId) {
+      const db = deps.db ?? (await getRuntimeDb());
+      await refundReservedCredits(db, {
+        workspaceId: reservedWorkspaceId,
+        creditCost,
+        reason: `render_refund:${projectId}`,
+      });
+    }
+    if (idempotencyCacheKey) renderIdempotencyCache.delete(idempotencyCacheKey);
     const message = err instanceof Error ? err.message : "Render failed";
     const status = message === "Insufficient credits" ? 402 : 400;
     return NextResponse.json({ error: message }, { status });

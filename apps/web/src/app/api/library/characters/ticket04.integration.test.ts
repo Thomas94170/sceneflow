@@ -9,11 +9,14 @@ import {
   type DrizzleDb,
 } from "@sceneflow/db";
 import { createDefaultProviderRouter } from "@sceneflow/provider-router";
+import { ProviderRouter } from "@sceneflow/provider-router";
 import { InMemoryStorageCleaner } from "@/lib/storage";
+import { resetRateLimitsForTests } from "@/lib/rate-limit";
 import {
   handleCreateCharacter,
   handleDeleteCharacter,
   handleListCharacters,
+  resetCharacterIdempotencyForTests,
 } from "@/lib/library-handlers";
 
 describe("Ticket 04 — Library Characters CRUD, ProviderRouter & Workspace Auth (HTTP + DB)", () => {
@@ -120,5 +123,73 @@ describe("Ticket 04 — Library Characters CRUD, ProviderRouter & Workspace Auth
       { db },
     );
     expect(res.status).toBe(403);
+  });
+
+  it("cleans up R2 image if TTS fails after character sheet generation and deduplicates idempotencyKey", async () => {
+    resetRateLimitsForTests();
+    resetCharacterIdempotencyForTests();
+
+    const failingVoiceRouter = new ProviderRouter(
+      [
+        {
+          id: "broken-tts",
+          tier: "open_source",
+          synthesize: async () => {
+            throw new Error("503 TTS service down");
+          },
+        },
+      ],
+      [],
+      [],
+      [
+        {
+          id: "flux",
+          tier: "open_source",
+          generateCharacterSheet: async () => ({
+            baseImageUrl: "https://r2.sceneflow.local/characters/orphan-sheet.png",
+            pulidEmbeddingRef: "pulid_orphan",
+          }),
+        },
+      ],
+    );
+
+    const cleaner = new InMemoryStorageCleaner();
+    const failRes = await handleCreateCharacter(
+      new Request("http://localhost/api/library/characters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: wsAId,
+          userId: "owner_a",
+          name: "Broken TTS Char",
+          prompt: "Studio host",
+          idempotencyKey: "char-fail-1",
+        }),
+      }),
+      { db, router: failingVoiceRouter, storageCleaner: cleaner },
+    );
+
+    expect(failRes.status).toBe(400);
+    expect(cleaner.deletedUrls).toEqual(["https://r2.sceneflow.local/characters/orphan-sheet.png"]);
+
+    // Idempotency deduplication on success
+    const reqInit = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        workspaceId: wsAId,
+        userId: "owner_a",
+        name: "Idempotent Char",
+        prompt: "Studio host",
+        idempotencyKey: "char-idem-1",
+      }),
+    };
+    const r1 = await handleCreateCharacter(new Request("http://localhost/api/library/characters", reqInit), { db });
+    const r2 = await handleCreateCharacter(new Request("http://localhost/api/library/characters", reqInit), { db });
+    expect(r1.status).toBe(201);
+    expect(r2.status).toBe(201);
+    const b1 = (await r1.json()) as { character: { id: string } };
+    const b2 = (await r2.json()) as { character: { id: string } };
+    expect(b1.character.id).toBe(b2.character.id);
   });
 });
