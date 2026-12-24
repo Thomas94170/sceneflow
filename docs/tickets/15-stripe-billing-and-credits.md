@@ -9,5 +9,6 @@
 
 **Acceptance criteria:**
 - [ ] Duplicate Stripe webhook `event.id` is processed at most once (idempotency verified in integration test).
+- [ ] Successful subscription/renewal sends a confirmation email via **Resend**.
 - [ ] Concurrent render requests cannot drive `credit_balance` negative (atomic SQL `UPDATE ... WHERE credit_balance >= cost`).
 - [ ] Failed render job refunds credits in `credit_ledger` and restores `workspaces.credit_balance`.
