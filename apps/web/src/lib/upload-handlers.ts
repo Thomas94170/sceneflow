@@ -78,7 +78,8 @@ export async function handlePresignUpload(req: Request, deps: PresignDeps = {}) 
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const objectKey = `uploads/${body.workspaceId}/${randomUUID()}.${ext}`;
+    const prefix = purpose === "consent" ? "consent" : "uploads";
+    const objectKey = `${prefix}/${body.workspaceId}/${randomUUID()}.${ext}`;
     const contentType = body.contentType ?? `video/${ext === "mov" ? "quicktime" : ext}`;
 
     if (deps.createPresignedPutUrl) {

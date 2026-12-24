@@ -1,4 +1,4 @@
-import { and, eq, gte, ilike, ne, sql } from "drizzle-orm";
+import { and, eq, gte, ilike, isNull, ne, sql } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import * as schema from "./schema";
@@ -114,6 +114,45 @@ export async function listCharactersByWorkspace(db: DrizzleDb, workspaceId: stri
     .where(eq(schema.libraryCharacters.workspaceId, workspaceId));
 }
 
+export async function createConsentChallenge(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    userId: string;
+    code: string;
+    expiresAt: Date;
+  },
+) {
+  const [created] = await db
+    .insert(schema.consentChallenges)
+    .values({
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+      code: input.code,
+      expiresAt: input.expiresAt,
+    })
+    .returning();
+  return created;
+}
+
+export async function getConsentChallengeById(db: DrizzleDb, challengeId: string) {
+  const [row] = await db
+    .select()
+    .from(schema.consentChallenges)
+    .where(eq(schema.consentChallenges.id, challengeId))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function markConsentChallengeUsed(db: DrizzleDb, challengeId: string) {
+  const [updated] = await db
+    .update(schema.consentChallenges)
+    .set({ usedAt: new Date() })
+    .where(and(eq(schema.consentChallenges.id, challengeId), isNull(schema.consentChallenges.usedAt)))
+    .returning();
+  return updated ?? null;
+}
+
 export async function createCharacter(
   db: DrizzleDb,
   input: {
@@ -123,6 +162,12 @@ export async function createCharacter(
     pulidEmbeddingRef?: string | null;
     voiceProviderConfig?: Record<string, unknown>;
     consentVerificationUrl?: string | null;
+    consentType?: "video_declaration" | "signed_document" | null;
+    consentStatus?: "pending" | "verified" | "rejected";
+    consentDeclaredName?: string | null;
+    consentExtractedText?: string | null;
+    consentVerifiedAt?: Date | null;
+    consentChallengeId?: string | null;
   },
 ) {
   const [created] = await db
@@ -134,6 +179,12 @@ export async function createCharacter(
       pulidEmbeddingRef: input.pulidEmbeddingRef ?? null,
       voiceProviderConfig: input.voiceProviderConfig ?? {},
       consentVerificationUrl: input.consentVerificationUrl ?? null,
+      consentType: input.consentType ?? null,
+      consentStatus: input.consentStatus ?? "pending",
+      consentDeclaredName: input.consentDeclaredName ?? null,
+      consentExtractedText: input.consentExtractedText ?? null,
+      consentVerifiedAt: input.consentVerifiedAt ?? null,
+      consentChallengeId: input.consentChallengeId ?? null,
     })
     .returning();
   return created;

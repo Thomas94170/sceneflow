@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ConsentVerificationBox, type VerifiedConsentAudit } from "@/components/ConsentVerificationBox";
 import { MediaDropzone } from "@/components/MediaDropzone";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 
@@ -40,7 +41,7 @@ export default function LibraryCharactersPage() {
   const [prompt, setPrompt] = useState("");
   const [realPhotoUrl, setRealPhotoUrl] = useState("");
   const [realVoiceRefUrl, setRealVoiceRefUrl] = useState("");
-  const [consentVerificationUrl, setConsentVerificationUrl] = useState("");
+  const [consentAudit, setConsentAudit] = useState<VerifiedConsentAudit | null>(null);
   const [language, setLanguage] = useState("en");
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
@@ -70,6 +71,10 @@ export default function LibraryCharactersPage() {
       if (!selected) setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant de générer." });
       return;
     }
+    if (mode === "real" && !consentAudit) {
+      setStatus({ type: "error", text: "Please complete and verify Consent Verification before creating a real avatar." });
+      return;
+    }
     setStatus(null);
     setLoading(true);
     try {
@@ -85,7 +90,13 @@ export default function LibraryCharactersPage() {
               isRealLikeness: true,
               realPhotoUrl: realPhotoUrl.trim(),
               realVoiceRefUrl: realVoiceRefUrl.trim() || undefined,
-              consentVerificationUrl: consentVerificationUrl.trim(),
+              consentVerificationUrl: consentAudit!.consentVerificationUrl,
+              consentType: consentAudit!.consentType,
+              consentStatus: consentAudit!.consentStatus,
+              consentDeclaredName: consentAudit!.consentDeclaredName,
+              consentExtractedText: consentAudit!.consentExtractedText,
+              consentVerifiedAt: consentAudit!.consentVerifiedAt,
+              consentChallengeId: consentAudit!.consentChallengeId ?? undefined,
             }
           : {
               workspaceId: selected.workspaceId,
@@ -111,7 +122,7 @@ export default function LibraryCharactersPage() {
       setPrompt("");
       setRealPhotoUrl("");
       setRealVoiceRefUrl("");
-      setConsentVerificationUrl("");
+      setConsentAudit(null);
       setStatus({
         type: "ok",
         text:
@@ -255,16 +266,12 @@ export default function LibraryCharactersPage() {
               value={realVoiceRefUrl}
               onUploaded={setRealVoiceRefUrl}
             />
-            <MediaDropzone
+            <ConsentVerificationBox
               workspaceId={selected?.workspaceId ?? ""}
               userId={selected?.userId ?? ""}
-              purpose="consent"
-              accept=".mp4,.mov,.webm,.pdf,.png,.jpg,video/*,application/pdf,image/*"
-              label="Consent Verification (Video or Signed PDF)"
-              hint=".mp4, .mov, .pdf, .png"
-              value={consentVerificationUrl}
-              onUploaded={setConsentVerificationUrl}
-              required
+              characterName={name}
+              language={language}
+              onVerified={setConsentAudit}
             />
           </>
         )}
