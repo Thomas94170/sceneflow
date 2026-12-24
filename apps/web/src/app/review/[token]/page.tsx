@@ -1,0 +1,285 @@
+"use client";
+
+import { use, useEffect, useState } from "react";
+import type { SceneGraph } from "@sceneflow/timeline-schema";
+
+interface ReviewProject {
+  id: string;
+  title: string;
+  status: string;
+  sceneGraphJson: SceneGraph;
+}
+
+interface ReviewComment {
+  id: string;
+  authorName: string;
+  timecodeMs: number;
+  layerTarget: string | null;
+  body: string;
+  resolved: boolean;
+}
+
+export default function ExternalReviewPage({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}) {
+  const { token } = use(params);
+  const [project, setProject] = useState<ReviewProject | null>(null);
+  const [comments, setComments] = useState<ReviewComment[]>([]);
+  const [authorName, setAuthorName] = useState("");
+  const [timecodeSec, setTimecodeSec] = useState(3);
+  const [layerTarget, setLayerTarget] = useState("captions");
+  const [commentBody, setCommentBody] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch(`/api/review/${encodeURIComponent(token)}/comments`)
+      .then(async (res) => {
+        const data = (await res.json()) as {
+          project?: ReviewProject;
+          comments?: ReviewComment[];
+          error?: string;
+        };
+        if (!res.ok || !data.project) {
+          setError(data.error ?? "Invalid or expired review link");
+          return;
+        }
+        setProject(data.project);
+        setComments(data.comments ?? []);
+      })
+      .catch(() => setError("Network error loading review"));
+  }, [token]);
+
+  async function onSubmitComment(e: React.FormEvent) {
+    e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/review/${encodeURIComponent(token)}/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          authorName,
+          timecodeMs: Math.round(timecodeSec * 1000),
+          layerTarget,
+          body: commentBody,
+          idempotencyKey: `ui-${Date.now()}`,
+        }),
+      });
+      const data = (await res.json()) as {
+        comment?: ReviewComment;
+        projectStatus?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.comment) {
+        setError(data.error ?? "Failed to post comment");
+        return;
+      }
+      setComments((prev) => [...prev, data.comment!]);
+      if (data.projectStatus && project) {
+        setProject({ ...project, status: data.projectStatus });
+      }
+      setCommentBody("");
+      setStatusMsg("Timecode comment pinned.");
+    } catch {
+      setError("Network error submitting comment.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function onApprove() {
+    if (!project || approving) return;
+    setApproving(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(project.id)}/approve`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reviewToken: token,
+          idempotencyKey: `approve-${project.id}`,
+        }),
+      });
+      const data = (await res.json()) as { project?: ReviewProject; error?: string };
+      if (!res.ok || !data.project) {
+        setError(data.error ?? "Approval failed");
+        return;
+      }
+      setProject(data.project);
+      setStatusMsg("Project approved! Publishing gate unlocked.");
+    } catch {
+      setError("Network error approving project.");
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  const videoUrl = project?.sceneGraphJson?.segments?.find((s) => s.brollMediaUrl)?.brollMediaUrl ?? null;
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#fafafa", color: "#09090b", padding: 32 }}>
+      <div style={{ maxWidth: 960, margin: "0 auto", display: "grid", gap: 24 }}>
+        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>
+              Client Review — {project?.title ?? "Loading..."}
+            </h1>
+            <p style={{ fontSize: 13, color: "#52525b", marginTop: 4 }}>
+              Status: <strong data-testid="review-project-status">{project?.status ?? "..."}</strong>
+            </p>
+          </div>
+          {project && (
+            <button
+              type="button"
+              disabled={approving || project.status === "approved" || project.status === "published"}
+              data-testid="approve-video-btn"
+              onClick={onApprove}
+              style={{
+                background: project.status === "approved" ? "#10b981" : "#09090b",
+                color: "#ffffff",
+                padding: "10px 18px",
+                borderRadius: 8,
+                fontWeight: 700,
+                border: "none",
+                cursor: approving ? "not-allowed" : "pointer",
+              }}
+            >
+              {project.status === "approved"
+                ? "Approved ✓"
+                : approving
+                  ? "Approving..."
+                  : "Approve Video"}
+            </button>
+          )}
+        </header>
+
+        {error && (
+          <div style={{ padding: 12, borderRadius: 8, background: "#ffe4e6", color: "#be123c", fontSize: 13 }}>
+            {error}
+          </div>
+        )}
+        {statusMsg && (
+          <div style={{ padding: 12, borderRadius: 8, background: "#d1fae5", color: "#065f46", fontSize: 13 }}>
+            {statusMsg}
+          </div>
+        )}
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 24 }}>
+          <section style={{ background: "#ffffff", border: "1px solid #e4e4e7", borderRadius: 12, padding: 20, display: "grid", gap: 12, alignContent: "start" }}>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>Video Preview</div>
+            {videoUrl ? (
+              <video src={videoUrl} controls style={{ width: "100%", borderRadius: 8, background: "#09090b" }} />
+            ) : (
+              <div style={{ padding: 24, borderRadius: 8, background: "#18181b", color: "#fafafa", textAlign: "center" }}>
+                {project?.sceneGraphJson?.segments?.map((s) => (
+                  <p key={s.id} style={{ fontSize: 13, margin: "6px 0" }}>
+                    <strong>[{s.role.toUpperCase()} {s.startMs / 1000}s]</strong> {s.scriptText}
+                  </p>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section style={{ display: "grid", gap: 16, alignContent: "start" }}>
+            <form
+              onSubmit={onSubmitComment}
+              style={{ background: "#ffffff", border: "1px solid #e4e4e7", borderRadius: 12, padding: 20, display: "grid", gap: 10 }}
+            >
+              <strong style={{ fontSize: 14 }}>Pin Timecode Comment</strong>
+              <input
+                placeholder="Your name (e.g. Sarah Client)"
+                value={authorName}
+                onChange={(e) => setAuthorName(e.target.value)}
+                required
+                data-testid="review-author-input"
+                style={{ padding: 10, borderRadius: 8, border: "1px solid #d4d4d8" }}
+              />
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <label style={{ fontSize: 12, color: "#52525b" }}>
+                  Timecode (sec)
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    value={timecodeSec}
+                    onChange={(e) => setTimecodeSec(Number(e.target.value) || 0)}
+                    data-testid="review-timecode-input"
+                    style={{ width: "100%", marginTop: 4, padding: 8, borderRadius: 8, border: "1px solid #d4d4d8" }}
+                  />
+                </label>
+                <label style={{ fontSize: 12, color: "#52525b" }}>
+                  Layer Target
+                  <select
+                    value={layerTarget}
+                    onChange={(e) => setLayerTarget(e.target.value)}
+                    style={{ width: "100%", marginTop: 4, padding: 8, borderRadius: 8, border: "1px solid #d4d4d8" }}
+                  >
+                    <option value="captions">Captions</option>
+                    <option value="avatar">Avatar</option>
+                    <option value="broll">B-Roll</option>
+                    <option value="citation">Citation</option>
+                  </select>
+                </label>
+              </div>
+              <textarea
+                placeholder="Leave feedback pinned to this timecode..."
+                value={commentBody}
+                onChange={(e) => setCommentBody(e.target.value)}
+                required
+                rows={3}
+                data-testid="review-body-input"
+                style={{ padding: 10, borderRadius: 8, border: "1px solid #d4d4d8" }}
+              />
+              <button
+                type="submit"
+                disabled={submitting}
+                data-testid="submit-review-comment-btn"
+                style={{
+                  background: "#6366f1",
+                  color: "#ffffff",
+                  padding: "10px 14px",
+                  borderRadius: 8,
+                  fontWeight: 600,
+                  border: "none",
+                  cursor: submitting ? "not-allowed" : "pointer",
+                }}
+              >
+                {submitting ? "Posting..." : "Post Timecode Comment"}
+              </button>
+            </form>
+
+            <div style={{ background: "#ffffff", border: "1px solid #e4e4e7", borderRadius: 12, padding: 20, display: "grid", gap: 8 }}>
+              <strong style={{ fontSize: 14 }}>Comments ({comments.length})</strong>
+              {comments.map((c) => (
+                <div
+                  key={c.id}
+                  data-testid="review-comment-item"
+                  onClick={() => setTimecodeSec(c.timecodeMs / 1000)}
+                  style={{
+                    padding: 10,
+                    borderRadius: 8,
+                    background: "#f4f4f5",
+                    cursor: "pointer",
+                    fontSize: 13,
+                  }}
+                >
+                  <div style={{ fontWeight: 700 }}>
+                    {c.authorName} · <span style={{ color: "#6366f1" }}>{(c.timecodeMs / 1000).toFixed(1)}s</span>
+                    {c.layerTarget ? ` · [${c.layerTarget}]` : ""}
+                  </div>
+                  <div style={{ marginTop: 4 }}>{c.body}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

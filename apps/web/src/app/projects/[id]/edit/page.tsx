@@ -54,6 +54,7 @@ export default function ProjectStudioEditPage({
   const [rendering, setRendering] = useState(false);
   const [factChecking, setFactChecking] = useState(false);
   const [claims, setClaims] = useState<ClaimRecord[]>([]);
+  const [reviewPath, setReviewPath] = useState<string | null>(null);
   const [renderMeta, setRenderMeta] = useState<{
     renderUrl: string;
     lipSyncSkippedCount: number;
@@ -377,6 +378,24 @@ export default function ProjectStudioEditPage({
     }
   }
 
+  async function onCreateReviewLink() {
+    if (!selected) return;
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/review-link`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceId: selected.workspaceId, userId: selected.userId }),
+      });
+      const data = (await res.json()) as { reviewPath?: string; error?: string };
+      if (res.ok && data.reviewPath) {
+        setReviewPath(data.reviewPath);
+        setStatus({ type: "ok", text: `Review link ready: ${data.reviewPath}` });
+      }
+    } catch {
+      setStatus({ type: "error", text: "Failed to create review link." });
+    }
+  }
+
   const latestRenderUrl = renderMeta?.renderUrl ?? variants[0]?.renderUrl ?? null;
 
   return (
@@ -421,6 +440,32 @@ export default function ProjectStudioEditPage({
           >
             Repurpose Pack →
           </Link>
+          <button
+            type="button"
+            data-testid="share-review-btn"
+            onClick={onCreateReviewLink}
+            style={{
+              background: "#18181b",
+              border: "1px solid #3f3f46",
+              color: "#34d399",
+              padding: "7px 12px",
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Share Review Link
+          </button>
+          {reviewPath && (
+            <Link
+              href={reviewPath}
+              data-testid="open-review-link"
+              style={{ color: "#34d399", fontSize: 13, fontWeight: 700 }}
+            >
+              Open Review →
+            </Link>
+          )}
           <Link href="/projects/new" style={{ color: "#a1a1aa", fontSize: 14, textDecoration: "none" }}>
             ← All Projects
           </Link>

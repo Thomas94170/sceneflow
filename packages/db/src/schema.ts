@@ -144,3 +144,16 @@ export const claimsCitations = pgTable("claims_citations", {
   timecodeEndMs: integer("timecode_end_ms").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const reviewComments = pgTable("review_comments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  projectId: uuid("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  authorName: text("author_name").notNull(),
+  timecodeMs: integer("timecode_ms").notNull().default(0),
+  layerTarget: text("layer_target"),
+  body: text("body").notNull(),
+  resolved: boolean("resolved").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
