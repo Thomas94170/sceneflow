@@ -34,6 +34,7 @@ Creators, agencies, newsrooms, and B2B teams struggle to scale video production 
   2. Enforce `idempotencyKey` + HTTP rate limiting + hard per-job GPU call caps (preventing double-click or infinite-loop billing).
   3. Use bounded retries (`maxAttempts = 3`) on transient errors only (`429`/`5xx`/timeout) and `0` retries on `4xx` deterministic errors.
   4. Persist step-level checkpoints so resuming after a crash continues from the failed step without re-paying already-completed external API calls.
+  5. **Mandatory Ticket Gate**: No ticket (`08b`–`15`) that calls external APIs, GPUs, webhooks, or mutates credits/state may be marked `done` without unit/integration tests proving idempotency, rate limiting (`429`), bounded retries, checkpoint resume, and anti-loop caps.
 
 ## Testing Decisions (Zero Regression Policy)
 Every ticket must ship with tests across all applicable layers, and CI (`GitHub Actions`) blocks merge on any failure:

@@ -9,5 +9,6 @@
 
 **Acceptance criteria:**
 - [ ] `POST /api/projects/[id]/repurpose` creates `project_variants` for `16:9` and `carousel_4_5` without altering the source `9:16` variant.
+- [ ] **Reliability guardrails**: atomic credit Saga (reserve → refund + R2 cleanup on permanent failure), `idempotencyKey` + anti-double-click, rate limit (`429`), bounded retries (`maxAttempts = 3`), hard cap (`<= 3` formats per call), and step-level checkpointing so `16:9` is skipped on resume if only `4:5`/thumbnail crashed.
 - [ ] Unit tests verify `ASPECT_RATIO_DIMENSIONS` and layout mapping; integration tests verify DB variant creation.
 - [ ] Cypress E2E verifies switching between `9:16`, `16:9`, and `4:5` previews.

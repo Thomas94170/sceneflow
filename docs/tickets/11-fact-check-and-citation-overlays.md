@@ -10,4 +10,5 @@ Fact-checking pipeline extracting claims from the script, verifying against uplo
 **Acceptance criteria:**
 - [ ] `POST /api/projects/[id]/fact-check` populates `claims_citations` and updates `projects.scene_graph_json` citation overlays.
 - [ ] `PATCH /api/projects/[id]/citations/[cid]` toggles `overlay_enabled` cleanly in both `claims_citations` and `scene_graph_json`.
+- [ ] **Reliability guardrails**: rate limiting (`429`) + `idempotencyKey` on `/fact-check`, hard cap (`MAX_CLAIMS_PER_CHECK = 20`) preventing Brave Search API loops, bounded retries (`maxAttempts = 3` on transient `429`/`5xx`), and checkpointing per claim so verified claims are not re-queried on resume.
 - [ ] Integration tests verify DB consistency across `claims_citations` and `projects`.

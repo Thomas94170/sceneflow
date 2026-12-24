@@ -13,3 +13,4 @@
 - [ ] Successful subscription/renewal sends a confirmation email via **Resend** using `sendEmailBestEffort` (non-blocking: an email delivery/sandbox failure never rolls back or fails the subscription/webhook).
 - [ ] Concurrent render requests cannot drive `credit_balance` negative (atomic SQL `UPDATE ... WHERE credit_balance >= cost`).
 - [ ] Failed render job refunds credits in `credit_ledger` and restores `workspaces.credit_balance`.
+- [ ] **Reliability guardrails**: rate limiting (`429`) + anti-double-click `idempotencyKey` on Stripe Checkout creation, bounded retries (`maxAttempts = 3` on transient Stripe/Resend errors), and zero infinite retry loops on invalid webhook signatures (`400`).
