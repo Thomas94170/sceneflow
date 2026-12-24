@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isWorkspaceMember, type DrizzleDb } from "@sceneflow/db";
 import { getRuntimeDb } from "./db-runtime";
+import { createR2PresignedUrl, isR2Configured } from "./storage";
 import { isValidUuid } from "./validation";
 
 export const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -88,6 +89,20 @@ export async function handlePresignUpload(req: Request, deps: PresignDeps = {}) 
         { key: objectKey, uploadUrl: signed.uploadUrl, publicUrl: signed.publicUrl },
         { status: 201 },
       );
+    }
+
+    if (isR2Configured()) {
+      const uploadUrl = createR2PresignedUrl({
+        method: "PUT",
+        key: objectKey,
+        expiresInSec: 900,
+      });
+      const r2PublicBase = process.env.R2_PUBLIC_URL?.replace(/\/$/, "");
+      const publicUrl =
+        purpose === "consent" || !r2PublicBase
+          ? createR2PresignedUrl({ method: "GET", key: objectKey, expiresInSec: 3600 })
+          : `${r2PublicBase}/${objectKey}`;
+      return NextResponse.json({ key: objectKey, uploadUrl, publicUrl }, { status: 201 });
     }
 
     const origin = new URL(req.url).origin;

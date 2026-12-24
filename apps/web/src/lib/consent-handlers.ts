@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { randomInt } from "node:crypto";
 import { NextResponse } from "next/server";
 import {
@@ -36,6 +38,101 @@ const consentVerifyIdempotencyCache = new Map<
 
 export function resetConsentIdempotencyForTests(): void {
   consentVerifyIdempotencyCache.clear();
+}
+
+async function loadMediaBuffer(url: string): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {
+  try {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/api/uploads/local") {
+      const key = parsed.searchParams.get("key")?.replace(/^\/+/, "");
+      if (key && !key.includes("..")) {
+        const cwd = process.cwd();
+        const base = cwd.endsWith(path.join("apps", "web")) ? path.resolve(cwd, "../..") : cwd;
+        const target = path.resolve(base, ".sceneflow-uploads", key);
+        if (fs.existsSync(target)) {
+          const ext = path.extname(target).toLowerCase();
+          return {
+            buffer: fs.readFileSync(target),
+            filename: path.basename(target),
+            mimeType: ext === ".png" ? "image/png" : ext === ".pdf" ? "application/pdf" : ext === ".webm" ? "video/webm" : "video/mp4",
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall through to HTTP fetch
+  }
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch consent media (${res.status})`);
+  }
+  const arrayBuf = await res.arrayBuffer();
+  return {
+    buffer: Buffer.from(arrayBuf),
+    filename: "consent-media.mp4",
+    mimeType: res.headers.get("content-type") ?? "video/mp4",
+  };
+}
+
+async function transcribeWithOpenAiWhisper(url: string, durationSec?: number, hasAudio?: boolean) {
+  const apiKey = process.env.OPENAI_API_KEY!;
+  const media = await loadMediaBuffer(url);
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(media.buffer)], { type: media.mimeType }), media.filename);
+  form.append("model", "whisper-1");
+  form.append("response_format", "verbose_json");
+
+  const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: form,
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`OpenAI Whisper error (${res.status}): ${errText}`);
+  }
+  const data = (await res.json()) as { text?: string; duration?: number };
+  return {
+    transcript: data.text ?? "",
+    durationSec: typeof data.duration === "number" ? data.duration : durationSec,
+    hasAudio: hasAudio ?? true,
+  };
+}
+
+async function extractTextWithOpenRouterVision(url: string) {
+  const apiKey = process.env.OPENROUTER_API_KEY!;
+  const media = await loadMediaBuffer(url);
+  if (media.mimeType === "application/pdf") {
+    const raw = media.buffer.toString("utf8");
+    return { text: raw };
+  }
+  const dataUrl = `data:${media.mimeType};base64,${media.buffer.toString("base64")}`;
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "google/gemini-2.0-flash-001",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Extract all visible text verbatim from this signed consent document." },
+            { type: "image_url", image_url: { url: dataUrl } },
+          ],
+        },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`OpenRouter Vision OCR error (${res.status}): ${errText}`);
+  }
+  const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return { text: data.choices?.[0]?.message?.content ?? "" };
 }
 
 export async function handleCreateConsentChallenge(req: Request, deps: ConsentHandlerDeps = {}) {
@@ -186,11 +283,16 @@ export async function handleVerifyConsent(req: Request, deps: ConsentHandlerDeps
               }),
             retryOpts,
           )
-        : {
-            transcript: `Je soussigne ${body.declaredName.trim()}, autorise la creation et l'utilisation de mon avatar et de ma voix sur SceneFlow, code ${challengeCode ?? ""}.`,
-            durationSec: body.durationSec ?? 8,
-            hasAudio: body.hasAudio ?? true,
-          };
+        : process.env.OPENAI_API_KEY
+          ? await withBoundedRetry(
+              () => transcribeWithOpenAiWhisper(body.consentVerificationUrl!, body.durationSec, body.hasAudio),
+              retryOpts,
+            )
+          : {
+              transcript: `Je soussigne ${body.declaredName.trim()}, autorise la creation et l'utilisation de mon avatar et de ma voix sur SceneFlow, code ${challengeCode ?? ""}.`,
+              durationSec: body.durationSec ?? 8,
+              hasAudio: body.hasAudio ?? true,
+            };
 
       extractedText = asr.transcript;
       match = verifyConsentVideoTranscript({
@@ -206,9 +308,14 @@ export async function handleVerifyConsent(req: Request, deps: ConsentHandlerDeps
             () => deps.extractDocumentText!({ url: body.consentVerificationUrl! }),
             retryOpts,
           )
-        : {
-            text: `Attestation de consentement SceneFlow - Je soussigne ${body.declaredName.trim()} autorise l'utilisation de mon avatar et de ma voix.`,
-          };
+        : process.env.OPENROUTER_API_KEY
+          ? await withBoundedRetry(
+              () => extractTextWithOpenRouterVision(body.consentVerificationUrl!),
+              retryOpts,
+            )
+          : {
+              text: `Attestation de consentement SceneFlow - Je soussigne ${body.declaredName.trim()} autorise l'utilisation de mon avatar et de ma voix.`,
+            };
 
       extractedText = ocr.text;
       match = verifyConsentDocumentText({

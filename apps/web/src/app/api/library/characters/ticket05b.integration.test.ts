@@ -20,6 +20,7 @@ import {
 } from "@/lib/consent-verifier";
 import { handleCreateCharacter, resetCharacterIdempotencyForTests } from "@/lib/library-handlers";
 import { resetRateLimitsForTests } from "@/lib/rate-limit";
+import { createR2PresignedUrl } from "@/lib/storage";
 import { handlePresignUpload } from "@/lib/upload-handlers";
 
 describe("Ticket 05b — Consent Verification Pipeline", () => {
@@ -106,6 +107,20 @@ describe("Ticket 05b — Consent Verification Pipeline", () => {
         declaredName: "Thomas Martin",
       });
       expect(badName.valid).toBe(false);
+    });
+
+    it("generates AWS SigV4 presigned PUT and GET URLs for Cloudflare R2", () => {
+      const putUrl = createR2PresignedUrl({
+        method: "PUT",
+        key: "consent/ws-123/test.mp4",
+        accountId: "acc123",
+        accessKeyId: "key123",
+        secretAccessKey: "secret123",
+        bucketName: "sceneflow-media",
+      });
+      expect(putUrl).toContain("https://acc123.r2.cloudflarestorage.com/sceneflow-media/consent/ws-123/test.mp4");
+      expect(putUrl).toContain("X-Amz-Algorithm=AWS4-HMAC-SHA256");
+      expect(putUrl).toContain("X-Amz-Signature=");
     });
   });
 
