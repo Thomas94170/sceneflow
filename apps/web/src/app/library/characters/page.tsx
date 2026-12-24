@@ -34,8 +34,12 @@ const APPEARANCE_PRESETS = [
 export default function LibraryCharactersPage() {
   const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [characters, setCharacters] = useState<CharacterItem[]>([]);
+  const [mode, setMode] = useState<"synthetic" | "real">("synthetic");
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [realPhotoUrl, setRealPhotoUrl] = useState("");
+  const [realVoiceRefUrl, setRealVoiceRefUrl] = useState("");
+  const [consentVerificationUrl, setConsentVerificationUrl] = useState("");
   const [language, setLanguage] = useState("en");
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
@@ -68,16 +72,33 @@ export default function LibraryCharactersPage() {
     setStatus(null);
     setLoading(true);
     try {
+      const payload =
+        mode === "real"
+          ? {
+              workspaceId: selected.workspaceId,
+              userId: selected.userId,
+              idempotencyKey: typeof crypto !== "undefined" ? crypto.randomUUID() : `${Date.now()}`,
+              name,
+              prompt: prompt.trim() || "Verified real photo and voice likeness",
+              language,
+              isRealLikeness: true,
+              realPhotoUrl: realPhotoUrl.trim(),
+              realVoiceRefUrl: realVoiceRefUrl.trim() || undefined,
+              consentVerificationUrl: consentVerificationUrl.trim(),
+            }
+          : {
+              workspaceId: selected.workspaceId,
+              userId: selected.userId,
+              idempotencyKey: typeof crypto !== "undefined" ? crypto.randomUUID() : `${Date.now()}`,
+              name,
+              prompt,
+              language,
+            };
+
       const res = await fetch("/api/library/characters", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workspaceId: selected.workspaceId,
-          userId: selected.userId,
-          name,
-          prompt,
-          language,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = (await res.json()) as { character?: CharacterItem; error?: string };
       if (!res.ok || !data.character) {
@@ -87,7 +108,16 @@ export default function LibraryCharactersPage() {
       setCharacters((prev) => [data.character!, ...prev]);
       setName("");
       setPrompt("");
-      setStatus({ type: "ok", text: "Character Pack generated (Flux+PuLID + Voice)." });
+      setRealPhotoUrl("");
+      setRealVoiceRefUrl("");
+      setConsentVerificationUrl("");
+      setStatus({
+        type: "ok",
+        text:
+          mode === "real"
+            ? "Verified Photo + Voice Avatar saved."
+            : "Character Pack generated (Flux+PuLID + Voice).",
+      });
     } catch {
       setStatus({ type: "error", text: "Network error while generating character." });
     } finally {
@@ -124,6 +154,45 @@ export default function LibraryCharactersPage() {
           gap: 12,
         }}
       >
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            type="button"
+            data-testid="char-mode-synthetic"
+            onClick={() => setMode("synthetic")}
+            style={{
+              flex: 1,
+              padding: "8px 12px",
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              border: mode === "synthetic" ? "1.5px solid #6366f1" : "1px solid #27272a",
+              background: mode === "synthetic" ? "#1e1b4b" : "#18181b",
+              color: "#fafafa",
+              cursor: "pointer",
+            }}
+          >
+            Synthetic Avatar (AI Prompt)
+          </button>
+          <button
+            type="button"
+            data-testid="char-mode-real"
+            onClick={() => setMode("real")}
+            style={{
+              flex: 1,
+              padding: "8px 12px",
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              border: mode === "real" ? "1.5px solid #6366f1" : "1px solid #27272a",
+              background: mode === "real" ? "#1e1b4b" : "#18181b",
+              color: "#fafafa",
+              cursor: "pointer",
+            }}
+          >
+            My Avatar (Photo + Voice)
+          </button>
+        </div>
+
         <input
           placeholder="Character Name (e.g. Alex Anchor)"
           value={name}
@@ -131,33 +200,61 @@ export default function LibraryCharactersPage() {
           required
           style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
         />
-        <input
-          placeholder="Appearance prompt (e.g. studio news presenter, warm lighting)"
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          required
-          style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
-        />
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-          {APPEARANCE_PRESETS.map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              onClick={() => setPrompt(preset.prompt)}
-              style={{
-                fontSize: 12,
-                padding: "4px 10px",
-                borderRadius: 999,
-                border: "1px solid #3f3f46",
-                background: "#18181b",
-                color: "#d4d4d8",
-                cursor: "pointer",
-              }}
-            >
-              + {preset.label}
-            </button>
-          ))}
-        </div>
+
+        {mode === "synthetic" ? (
+          <>
+            <input
+              placeholder="Appearance prompt (e.g. studio news presenter, warm lighting)"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              required
+              style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+            />
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {APPEARANCE_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setPrompt(preset.prompt)}
+                  style={{
+                    fontSize: 12,
+                    padding: "4px 10px",
+                    borderRadius: 999,
+                    border: "1px solid #3f3f46",
+                    background: "#18181b",
+                    color: "#d4d4d8",
+                    cursor: "pointer",
+                  }}
+                >
+                  + {preset.label}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <input
+              placeholder="Photo URL (.png / .jpg) — your portrait"
+              value={realPhotoUrl}
+              onChange={(e) => setRealPhotoUrl(e.target.value)}
+              required
+              style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+            />
+            <input
+              placeholder="Voice Reference URL (.mp3 / .wav) — optional"
+              value={realVoiceRefUrl}
+              onChange={(e) => setRealVoiceRefUrl(e.target.value)}
+              style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+            />
+            <input
+              placeholder="Consent Verification Video/Doc URL (required)"
+              value={consentVerificationUrl}
+              onChange={(e) => setConsentVerificationUrl(e.target.value)}
+              required
+              style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+            />
+          </>
+        )}
         <select
           value={language}
           onChange={(e) => setLanguage(e.target.value)}
