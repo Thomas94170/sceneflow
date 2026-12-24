@@ -44,11 +44,23 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       prompt?: string;
       language?: string;
       tier?: ProviderTier;
+      isRealLikeness?: boolean;
+      realVoiceRefUrl?: string;
+      realPhotoUrl?: string;
+      consentVerificationUrl?: string;
     };
 
     const userId = body.userId ?? req.headers.get("x-user-id");
     if (!body.workspaceId || !userId || !body.name || !body.prompt) {
       return NextResponse.json({ error: "workspaceId, userId, name, and prompt are required" }, { status: 400 });
+    }
+
+    const usesRealLikeness = Boolean(body.isRealLikeness || body.realVoiceRefUrl || body.realPhotoUrl);
+    if (usesRealLikeness && !body.consentVerificationUrl) {
+      return NextResponse.json(
+        { error: "Verified consent (consentVerificationUrl) is required for real voice or photo uploads" },
+        { status: 403 },
+      );
     }
 
     const db = deps.db ?? (await getRuntimeDb());
@@ -62,10 +74,13 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
     const imageProvider = router.getCharacterImageProvider(tier);
     const voiceProvider = router.getVoiceProvider(tier);
 
-    const sheet = await imageProvider.generateCharacterSheet({ prompt: body.prompt });
+    const sheet = body.realPhotoUrl
+      ? { baseImageUrl: body.realPhotoUrl, pulidEmbeddingRef: "real_likeness_verified" }
+      : await imageProvider.generateCharacterSheet({ prompt: body.prompt });
     const voicePreview = await voiceProvider.synthesize({
       text: `Hello, I am ${body.name}.`,
       language: body.language ?? "en",
+      voiceRefUrl: body.realVoiceRefUrl,
     });
 
     const character = await createCharacter(db, {
@@ -73,6 +88,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       name: body.name,
       baseImageUrl: sheet.baseImageUrl,
       pulidEmbeddingRef: sheet.pulidEmbeddingRef,
+      consentVerificationUrl: body.consentVerificationUrl ?? null,
       voiceProviderConfig: {
         providerId: voiceProvider.id,
         tier,

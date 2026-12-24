@@ -121,3 +121,40 @@ export async function deleteCharacterForWorkspace(db: DrizzleDb, characterId: st
     .returning();
   return deleted ?? null;
 }
+
+export interface BrandKitConfig {
+  primaryColor: string;
+  accentColor: string;
+  fontFamily: string;
+  rtlFontFamily: string;
+  logoUrl?: string;
+  brollAssetUrls: string[];
+}
+
+export async function getWorkspaceById(db: DrizzleDb, workspaceId: string) {
+  const [workspace] = await db
+    .select()
+    .from(schema.workspaces)
+    .where(eq(schema.workspaces.id, workspaceId))
+    .limit(1);
+  return workspace ?? null;
+}
+
+export async function updateWorkspaceBrandKit(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    brandKitJson: BrandKitConfig;
+    c2paEnabled: boolean;
+  },
+) {
+  const [updated] = await db
+    .update(schema.workspaces)
+    .set({
+      brandKitJson: input.brandKitJson,
+      c2paEnabled: input.c2paEnabled,
+    })
+    .where(eq(schema.workspaces.id, input.workspaceId))
+    .returning();
+  return updated ?? null;
+}
