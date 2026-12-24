@@ -11,6 +11,7 @@
     "cypress:open": "cypress open"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.726.0",
     "@electric-sql/pglite": "^0.2.15",
     "@sceneflow/db": "workspace:*",
     "@sceneflow/director": "workspace:*",

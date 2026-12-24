@@ -33,6 +33,8 @@ export const workspaces = pgTable("workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
   playbookType: text("playbook_type").$type<"creator" | "agency" | "newsroom" | "business">().notNull(),
+  planTier: text("plan_tier").$type<"starter" | "growth" | "agency">().notNull().default("starter"),
+  byokKeysJson: jsonb("byok_keys_json").notNull().default({}),
   brandKitJson: jsonb("brand_kit_json").notNull().default({}),
   creditBalance: integer("credit_balance").notNull().default(0),
   autoRenderMonthlyCap: integer("auto_render_monthly_cap").notNull().default(10),
