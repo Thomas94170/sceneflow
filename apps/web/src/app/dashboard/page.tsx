@@ -150,6 +150,22 @@ export default function DashboardPage() {
           >
             Automations &amp; RSS →
           </Link>
+          <Link
+            href="/settings/billing"
+            style={{
+              display: "inline-block",
+              background: "#18181b",
+              border: "1px solid #3f3f46",
+              color: "#fafafa",
+              padding: "9px 14px",
+              borderRadius: 8,
+              fontSize: 14,
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            Billing &amp; Credits →
+          </Link>
         </div>
       </div>
     </div>

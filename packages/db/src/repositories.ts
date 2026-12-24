@@ -1146,3 +1146,54 @@ export async function createIngestedDraftProject(
     return { project, deduplicated: false };
   });
 }
+
+export async function listCreditLedgerByWorkspace(db: DrizzleDb, workspaceId: string) {
+  return db
+    .select()
+    .from(schema.creditLedger)
+    .where(eq(schema.creditLedger.workspaceId, workspaceId));
+}
+
+export async function applyStripeSubscriptionCreditsIdempotent(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    creditsToAdd: number;
+    stripeEventId: string;
+    reason: string;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [existingEvent] = await tx
+      .select({ id: schema.creditLedger.id })
+      .from(schema.creditLedger)
+      .where(eq(schema.creditLedger.stripeEventId, input.stripeEventId))
+      .limit(1);
+
+    if (existingEvent) {
+      const [ws] = await tx
+        .select()
+        .from(schema.workspaces)
+        .where(eq(schema.workspaces.id, input.workspaceId))
+        .limit(1);
+      return { workspace: ws ?? null, deduplicated: true };
+    }
+
+    await tx.insert(schema.creditLedger).values({
+      workspaceId: input.workspaceId,
+      delta: input.creditsToAdd,
+      reason: input.reason,
+      stripeEventId: input.stripeEventId,
+    });
+
+    const [updated] = await tx
+      .update(schema.workspaces)
+      .set({
+        creditBalance: sql`${schema.workspaces.creditBalance} + ${input.creditsToAdd}`,
+      })
+      .where(eq(schema.workspaces.id, input.workspaceId))
+      .returning();
+
+    return { workspace: updated ?? null, deduplicated: false };
+  });
+}
