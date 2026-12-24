@@ -22,6 +22,7 @@ export interface RunSegmentedRenderResult {
   renderUrl: string;
   avatarCallsMade: number;
   lipSyncSkippedCount: number;
+  pipMedallionCount: number;
   updatedSceneGraph: SceneGraph;
 }
 
@@ -51,16 +52,25 @@ export async function runSegmentedRenderJob(
 
   let avatarCallsMade = 0;
   let lipSyncSkippedCount = 0;
+  let pipMedallionCount = 0;
   const updatedSegments: SceneSegment[] = [];
 
   for (const segment of input.sceneGraph.segments) {
-    const voice = await voiceProvider.synthesize({
-      text: segment.scriptText,
-      language: input.sceneGraph.language,
-    });
+    const shouldSkipLipSync =
+      segment.skipLipSyncOnFullBroll ||
+      segment.avatarOverlay?.enabled === false ||
+      segment.backgroundAudioMode === "original_only";
+
+    const voice =
+      segment.backgroundAudioMode === "original_only"
+        ? { audioUrl: segment.audioUrl ?? "", durationMs: segment.endMs - segment.startMs }
+        : await voiceProvider.synthesize({
+            text: segment.scriptText,
+            language: input.sceneGraph.language,
+          });
 
     let avatarVideoUrl = segment.avatarVideoUrl;
-    if (segment.skipLipSyncOnFullBroll) {
+    if (shouldSkipLipSync) {
       lipSyncSkippedCount += 1;
     } else {
       const avatar = await avatarProvider.renderTalkingHead({
@@ -71,6 +81,9 @@ export async function runSegmentedRenderJob(
       });
       avatarVideoUrl = avatar.videoUrl;
       avatarCallsMade += 1;
+      if (segment.brollMediaUrl && segment.avatarOverlay?.enabled !== false) {
+        pipMedallionCount += 1;
+      }
     }
 
     const words =
@@ -80,7 +93,7 @@ export async function runSegmentedRenderJob(
 
     updatedSegments.push({
       ...segment,
-      audioUrl: voice.audioUrl,
+      audioUrl: voice.audioUrl || undefined,
       avatarVideoUrl,
       words,
     });
@@ -97,6 +110,7 @@ export async function runSegmentedRenderJob(
     renderUrl,
     avatarCallsMade,
     lipSyncSkippedCount,
+    pipMedallionCount,
     updatedSceneGraph: {
       ...input.sceneGraph,
       segments: updatedSegments,

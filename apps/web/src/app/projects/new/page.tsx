@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { VideoUploadInput } from "@/components/VideoUploadInput";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 
 interface CharacterOption {
@@ -46,6 +47,7 @@ export default function NewProjectPage() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [language, setLanguage] = useState("en");
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9" | "4:5">("9:16");
+  const [backgroundVideoUrl, setBackgroundVideoUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CreatedResult | null>(null);
@@ -106,6 +108,7 @@ export default function NewProjectPage() {
           characterId: characterId || "default-character",
           language,
           aspectRatio,
+          backgroundVideoUrl: backgroundVideoUrl || undefined,
         }),
       });
 
@@ -230,6 +233,16 @@ export default function NewProjectPage() {
               <option value="4:5">4:5 Carousel</option>
             </select>
           </div>
+
+          {selected && (
+            <VideoUploadInput
+              workspaceId={selected.workspaceId}
+              userId={selected.userId}
+              currentUrl={backgroundVideoUrl}
+              onUploaded={setBackgroundVideoUrl}
+              onClear={() => setBackgroundVideoUrl("")}
+            />
+          )}
 
           <button
             type="submit"

@@ -2,7 +2,7 @@
 
 **Module:** A/B Hooks, Retention & Director Loop
 **Blocked by:** 07, 08
-**Status:** ready-for-agent
+**Status:** done
 
 **What to build:**
 Allow users to upload an existing video (`.mp4`, `.mov`, `.webm`, max 100 MB / 3 min) via direct Cloudflare R2 presigned URL from `/projects/new` or `/projects/[id]/edit`, and overlay a talking avatar medallion (Picture-in-Picture) per segment.

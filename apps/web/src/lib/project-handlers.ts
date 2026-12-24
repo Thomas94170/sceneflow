@@ -94,6 +94,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       characterId?: string;
       language?: LanguageCode;
       aspectRatio?: AspectRatio;
+      backgroundVideoUrl?: string;
       sceneGraph?: unknown;
     };
 
@@ -109,6 +110,14 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
     if (trimmedSourceUrl && !isValidHttpUrl(trimmedSourceUrl)) {
       return NextResponse.json(
         { error: "sourceUrl must be a valid http(s) URL" },
+        { status: 400 },
+      );
+    }
+
+    const trimmedBgVideoUrl = body.backgroundVideoUrl?.trim();
+    if (trimmedBgVideoUrl && !isValidHttpUrl(trimmedBgVideoUrl)) {
+      return NextResponse.json(
+        { error: "backgroundVideoUrl must be a valid http(s) URL" },
         { status: 400 },
       );
     }
@@ -169,6 +178,24 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         activeRules,
       });
       compiledSceneGraph = compiled.sceneGraph;
+      if (trimmedBgVideoUrl) {
+        compiledSceneGraph = {
+          ...compiledSceneGraph,
+          segments: compiledSceneGraph.segments.map((seg) => ({
+            ...seg,
+            brollMediaUrl: trimmedBgVideoUrl,
+            avatarOverlay: {
+              enabled: true,
+              shape: "circle" as const,
+              position: "bottom-right" as const,
+              size: "M" as const,
+            },
+            backgroundAudioMode: "duck_20db" as const,
+            backgroundFit: "contain" as const,
+            startOffsetSec: 0,
+          })),
+        };
+      }
       systemPrompt = compiled.systemPrompt;
     }
 

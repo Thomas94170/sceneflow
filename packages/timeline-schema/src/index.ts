@@ -23,6 +23,16 @@ export const WordTimestampSchema = z.object({
   endMs: z.number().positive(),
 });
 
+export const AvatarOverlaySchema = z.object({
+  enabled: z.boolean().default(true),
+  shape: z.enum(["circle", "rounded_rect"]).default("circle"),
+  position: z.enum(["bottom-left", "bottom-right", "top-left", "top-right"]).default("bottom-right"),
+  size: z.enum(["S", "M", "L"]).default("M"),
+});
+
+export const BackgroundAudioModeSchema = z.enum(["mute", "duck_20db", "original_only"]);
+export const BackgroundFitSchema = z.enum(["contain", "cover"]);
+
 export const SceneSegmentSchema = z.object({
   id: z.string(),
   role: z.enum(["intro", "body"]),
@@ -35,6 +45,10 @@ export const SceneSegmentSchema = z.object({
   avatarVideoUrl: z.string().url().optional(),
   brollMediaUrl: z.string().url().optional(),
   audioUrl: z.string().url().optional(),
+  avatarOverlay: AvatarOverlaySchema.optional(),
+  backgroundAudioMode: BackgroundAudioModeSchema.optional(),
+  backgroundFit: BackgroundFitSchema.optional(),
+  startOffsetSec: z.number().nonnegative().optional(),
   words: z.array(WordTimestampSchema).default([]),
   citations: z.array(CitationOverlaySchema).default([]),
 });
@@ -52,3 +66,6 @@ export const SceneGraphSchema = z.object({
 export type SceneSegment = z.infer<typeof SceneSegmentSchema>;
 export type SceneGraph = z.infer<typeof SceneGraphSchema>;
 export type CitationOverlay = z.infer<typeof CitationOverlaySchema>;
+export type AvatarOverlay = z.infer<typeof AvatarOverlaySchema>;
+export type BackgroundAudioMode = z.infer<typeof BackgroundAudioModeSchema>;
+export type BackgroundFit = z.infer<typeof BackgroundFitSchema>;
