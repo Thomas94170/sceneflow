@@ -33,7 +33,7 @@ export default function ExternalReviewPage({
   const [commentBody, setCommentBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "warn"; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -87,7 +87,7 @@ export default function ExternalReviewPage({
         setProject({ ...project, status: data.projectStatus });
       }
       setCommentBody("");
-      setStatusMsg("Timecode comment pinned.");
+      setStatusMsg({ type: "ok", text: "Timecode comment pinned." });
     } catch {
       setError("Network error submitting comment.");
     } finally {
@@ -117,8 +117,8 @@ export default function ExternalReviewPage({
       setProject(data.project);
       setStatusMsg(
         action === "revoke"
-          ? "Approval cancelled — project returned to review."
-          : "Project approved! Publishing gate unlocked.",
+          ? { type: "warn", text: "Approval cancelled — project returned to review." }
+          : { type: "ok", text: "Project approved! Publishing gate unlocked." },
       );
     } catch {
       setError("Network error updating approval.");
@@ -206,8 +206,16 @@ export default function ExternalReviewPage({
           </div>
         )}
         {statusMsg && (
-          <div style={{ padding: 12, borderRadius: 8, background: "#d1fae5", color: "#065f46", fontSize: 13 }}>
-            {statusMsg}
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 8,
+              background: statusMsg.type === "warn" ? "#ffe4e6" : "#d1fae5",
+              color: statusMsg.type === "warn" ? "#be123c" : "#065f46",
+              fontSize: 13,
+            }}
+          >
+            {statusMsg.text}
           </div>
         )}
 
