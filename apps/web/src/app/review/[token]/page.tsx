@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import type { SceneGraph } from "@sceneflow/timeline-schema";
 
 interface ReviewProject {
@@ -35,6 +35,8 @@ export default function ExternalReviewPage({
   const [approving, setApproving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [currentTimeMs, setCurrentTimeMs] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     fetch(`/api/review/${encodeURIComponent(token)}/comments`)
@@ -122,6 +124,19 @@ export default function ExternalReviewPage({
 
   const videoUrl = project?.sceneGraphJson?.segments?.find((s) => s.brollMediaUrl)?.brollMediaUrl ?? null;
 
+  const activeSegment = useMemo(() => {
+    const segs = project?.sceneGraphJson?.segments ?? [];
+    if (segs.length === 0) return null;
+    return segs.find((s) => currentTimeMs >= s.startMs && currentTimeMs < s.endMs) ?? segs[0];
+  }, [project, currentTimeMs]);
+
+  const activeCitations = useMemo(() => {
+    if (!activeSegment?.citations) return [];
+    return activeSegment.citations.filter(
+      (c) => c.enabled && currentTimeMs >= c.startMs && currentTimeMs <= c.endMs,
+    );
+  }, [activeSegment, currentTimeMs]);
+
   return (
     <div style={{ minHeight: "100vh", background: "#fafafa", color: "#09090b", padding: 32 }}>
       <div style={{ maxWidth: 960, margin: "0 auto", display: "grid", gap: 24 }}>
@@ -174,7 +189,57 @@ export default function ExternalReviewPage({
           <section style={{ background: "#ffffff", border: "1px solid #e4e4e7", borderRadius: 12, padding: 20, display: "grid", gap: 12, alignContent: "start" }}>
             <div style={{ fontWeight: 700, fontSize: 14 }}>Video Preview</div>
             {videoUrl ? (
-              <video src={videoUrl} controls style={{ width: "100%", borderRadius: 8, background: "#09090b" }} />
+              <div style={{ position: "relative", borderRadius: 8, overflow: "hidden", background: "#09090b" }}>
+                <video
+                  ref={videoRef}
+                  src={videoUrl}
+                  controls
+                  onTimeUpdate={(e) => setCurrentTimeMs(Math.round(e.currentTarget.currentTime * 1000))}
+                  style={{ width: "100%", display: "block", background: "#09090b" }}
+                />
+                {activeCitations.slice(0, 1).map((c) => (
+                  <div
+                    key={c.id}
+                    data-testid="review-citation-overlay"
+                    style={{
+                      position: "absolute",
+                      top: 12,
+                      left: 12,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: "4px 8px",
+                      borderRadius: 6,
+                      background: c.verified ? "rgba(16, 185, 129, 0.9)" : "rgba(251, 191, 36, 0.9)",
+                      color: "#09090b",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {c.verified ? `Source: ${c.sourceTitle}` : `⚠️ ${c.sourceTitle}`}
+                  </div>
+                ))}
+                {activeSegment && (
+                  <div
+                    dir={project?.sceneGraphJson?.rtl ? "rtl" : "ltr"}
+                    data-testid="review-caption-overlay"
+                    style={{
+                      position: "absolute",
+                      bottom: 48,
+                      left: 16,
+                      right: 16,
+                      textAlign: "center",
+                      background: "rgba(9, 9, 11, 0.78)",
+                      color: "#fafafa",
+                      padding: "6px 10px",
+                      borderRadius: 6,
+                      fontSize: 13,
+                      fontWeight: 600,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {activeSegment.scriptText}
+                  </div>
+                )}
+              </div>
             ) : (
               <div style={{ padding: 24, borderRadius: 8, background: "#18181b", color: "#fafafa", textAlign: "center" }}>
                 {project?.sceneGraphJson?.segments?.map((s) => (
@@ -260,7 +325,12 @@ export default function ExternalReviewPage({
                 <div
                   key={c.id}
                   data-testid="review-comment-item"
-                  onClick={() => setTimecodeSec(c.timecodeMs / 1000)}
+                  onClick={() => {
+                    const sec = c.timecodeMs / 1000;
+                    setTimecodeSec(sec);
+                    setCurrentTimeMs(c.timecodeMs);
+                    if (videoRef.current) videoRef.current.currentTime = sec;
+                  }}
                   style={{
                     padding: 10,
                     borderRadius: 8,
