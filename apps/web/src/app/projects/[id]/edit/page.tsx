@@ -206,7 +206,22 @@ export default function ProjectStudioEditPage({
             Remotion 9:16 Preview, WhisperX word captions &amp; B-Roll GPU lip-sync skip.
           </p>
         </div>
-        <div style={{ display: "flex", gap: 16 }}>
+        <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
+          <Link
+            href={`/projects/${encodeURIComponent(projectId)}/ab-hooks`}
+            style={{
+              background: "#18181b",
+              border: "1px solid #3f3f46",
+              color: "#fafafa",
+              padding: "7px 12px",
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            A/B Hooks Lab →
+          </Link>
           <Link href="/projects/new" style={{ color: "#a1a1aa", fontSize: 14, textDecoration: "none" }}>
             ← All Projects
           </Link>
