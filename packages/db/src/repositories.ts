@@ -1,4 +1,4 @@
-import { and, eq, ilike } from "drizzle-orm";
+import { and, eq, gte, ilike, sql } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import * as schema from "./schema";
@@ -232,5 +232,105 @@ export async function createProjectWithInitialVariant(
       .returning();
 
     return { project, variant };
+  });
+}
+
+export async function getProjectById(db: DrizzleDb, projectId: string) {
+  const [project] = await db
+    .select()
+    .from(schema.projects)
+    .where(eq(schema.projects.id, projectId))
+    .limit(1);
+  return project ?? null;
+}
+
+export async function listProjectVariants(db: DrizzleDb, projectId: string) {
+  return db
+    .select()
+    .from(schema.projectVariants)
+    .where(eq(schema.projectVariants.projectId, projectId));
+}
+
+export async function updateProjectSceneGraph(
+  db: DrizzleDb,
+  projectId: string,
+  sceneGraphJson: Record<string, unknown>,
+) {
+  const [updated] = await db
+    .update(schema.projects)
+    .set({ sceneGraphJson })
+    .where(eq(schema.projects.id, projectId))
+    .returning();
+  return updated ?? null;
+}
+
+export async function recordProjectRenderAndDeductCredits(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    projectId: string;
+    renderUrl: string;
+    sceneGraphJson: Record<string, unknown>;
+    creditCost: number;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [debitedWorkspace] = await tx
+      .update(schema.workspaces)
+      .set({
+        creditBalance: sql`${schema.workspaces.creditBalance} - ${input.creditCost}`,
+      })
+      .where(
+        and(
+          eq(schema.workspaces.id, input.workspaceId),
+          gte(schema.workspaces.creditBalance, input.creditCost),
+        ),
+      )
+      .returning();
+
+    if (!debitedWorkspace) {
+      throw new Error("Insufficient credits");
+    }
+
+    await tx.insert(schema.creditLedger).values({
+      workspaceId: input.workspaceId,
+      delta: -input.creditCost,
+      reason: `render:${input.projectId}`,
+    });
+
+    const [project] = await tx
+      .update(schema.projects)
+      .set({ sceneGraphJson: input.sceneGraphJson })
+      .where(eq(schema.projects.id, input.projectId))
+      .returning();
+
+    const existingVariants = await tx
+      .select()
+      .from(schema.projectVariants)
+      .where(eq(schema.projectVariants.projectId, input.projectId))
+      .limit(1);
+
+    let variant;
+    if (existingVariants[0]) {
+      const [updatedVariant] = await tx
+        .update(schema.projectVariants)
+        .set({ renderUrl: input.renderUrl })
+        .where(eq(schema.projectVariants.id, existingVariants[0].id))
+        .returning();
+      variant = updatedVariant;
+    } else {
+      const [insertedVariant] = await tx
+        .insert(schema.projectVariants)
+        .values({
+          projectId: input.projectId,
+          variantLabel: "A",
+          format: "9:16",
+          renderUrl: input.renderUrl,
+        })
+        .returning();
+      variant = insertedVariant;
+    }
+
+    return { workspace: debitedWorkspace, project, variant };
   });
 }
