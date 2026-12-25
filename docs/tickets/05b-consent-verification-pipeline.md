@@ -2,7 +2,7 @@
 
 **Module:** Library & Provider Router
 **Blocked by:** 05
-**Status:** todo
+**Status:** done
 
 **What to build:**
 Upgrade `consentVerificationUrl` from a presence-only check into a verifiable, auditable **Consent Verification Pipeline** for real-likeness avatars (`My Avatar (Photo + Voice)` on `/library/characters`) to prevent unauthorized deepfakes and provide a legally/API-auditable proof for HeyGen, ElevenLabs, and workspace compliance:
@@ -23,9 +23,9 @@ Upgrade `consentVerificationUrl` from a presence-only check into a verifiable, a
    - **Guardrails:** `idempotencyKey`, rate limiting (`429`), bounded retries (`maxAttempts = 3`) on transient ASR/Vision errors, `0` retries on deterministic `422` validation failures, single-use / 15-min TTL on challenges.
 
 **Acceptance criteria:**
-- [ ] Drizzle schema + migration adds `consent_challenges` table and consent audit fields (`consent_type`, `consent_status`, `consent_declared_name`, `consent_extracted_text`, `consent_verified_at`, `consent_challenge_id`) on `library_characters`.
-- [ ] `purpose === "consent"` presigns under private prefix `consent/{workspaceId}/...`.
-- [ ] `POST /api/library/characters/consent-challenge` generates a 4-digit challenge (15-min TTL, workspace member only).
-- [ ] `POST /api/library/characters/verify-consent` (and `POST /api/library/characters`) enforces `403` when missing consent or invalid/expired/used challenge, `422` when video duration `< 5s` or `> 15s` or consent phrase/code/OCR mismatch, and `200`/`201` with `consent_status = "verified"` when valid.
-- [ ] `/library/characters` displays the consent format toggle, teleprompter sentence with 4-digit code, webcam recorder (5–15s) or `MediaDropzone`, and verification feedback.
-- [ ] Unit tests (duration bounds, FR/EN phrase + 4-digit code matching, OCR matching), Integration + DB blast-radius tests (challenge lifecycle, single-use, idempotency, `429` rate limit, bounded retries), and Cypress E2E pass.
+- [x] Drizzle schema + migration adds `consent_challenges` table and consent audit fields (`consent_type`, `consent_status`, `consent_declared_name`, `consent_extracted_text`, `consent_verified_at`, `consent_challenge_id`) on `library_characters`.
+- [x] `purpose === "consent"` presigns under private prefix `consent/{workspaceId}/...`.
+- [x] `POST /api/library/characters/consent-challenge` generates a 4-digit challenge (15-min TTL, workspace member only).
+- [x] `POST /api/library/characters/verify-consent` (and `POST /api/library/characters`) enforces `403` when missing consent or invalid/expired/used challenge, `422` when video duration `< 5s` or `> 15s` or consent phrase/code/OCR mismatch, and `200`/`201` with `consent_status = "verified"` when valid.
+- [x] `/library/characters` displays the consent format toggle, teleprompter sentence with 4-digit code, webcam recorder (5–15s) or `MediaDropzone`, and verification feedback.
+- [x] Unit tests (duration bounds, FR/EN phrase + 4-digit code matching, OCR matching), Integration + DB blast-radius tests (challenge lifecycle, single-use, idempotency, `429` rate limit, bounded retries), and Cypress E2E pass.
