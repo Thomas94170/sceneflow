@@ -149,4 +149,26 @@ describe("SceneGraphSchema", () => {
     expect(parsed.brollTracks).toHaveLength(1);
     expect(parsed.brollTracks?.[0].source).toBe("pexels");
   });
+
+  it("supports mediaType 'image' on brollTracks for Unsplash and uploaded photos", () => {
+    const parsed = SceneGraphSchema.parse({
+      projectId: "proj_img",
+      characterId: "char_01",
+      brollTracks: [
+        {
+          id: "b_img",
+          url: "https://images.unsplash.com/photo-1.jpg",
+          title: "Unsplash Studio",
+          source: "unsplash",
+          mediaType: "image",
+          startMs: 1000,
+          endMs: 5000,
+        },
+      ],
+      segments: [{ id: "s1", role: "intro", startMs: 0, endMs: 5000, scriptText: "Hi" }],
+    });
+
+    expect(parsed.brollTracks?.[0].mediaType).toBe("image");
+    expect(parsed.brollTracks?.[0].source).toBe("unsplash");
+  });
 });

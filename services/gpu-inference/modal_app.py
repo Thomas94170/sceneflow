@@ -327,27 +327,56 @@ def fastapi_app():
                         continue
                     c_resp = await client.get(clip_url)
                     if c_resp.status_code == 200:
-                        c_path = os.path.join(tmp, f"broll_{idx}.mp4")
-                        with open(c_path, "wb") as f:
-                            f.write(c_resp.content)
-                        broll_files.append((c_path, clip))
+                        is_img = clip.get("mediaType") == "image" or any(
+                            clip_url.lower().split("?")[0].endswith(ext)
+                            for ext in (".png", ".jpg", ".jpeg", ".webp")
+                        )
+                        if is_img:
+                            from PIL import Image
+                            raw_img = os.path.join(tmp, f"broll_raw_{idx}")
+                            png_img = os.path.join(tmp, f"broll_{idx}.png")
+                            with open(raw_img, "wb") as f:
+                                f.write(c_resp.content)
+                            with Image.open(raw_img) as im:
+                                im = im.convert("RGB")
+                                im.thumbnail((1080, 1920))
+                                canvas = Image.new("RGB", (1080, 1920), (12, 12, 16))
+                                canvas.paste(im, ((1080 - im.width) // 2, (1920 - im.height) // 2))
+                                canvas.save(png_img, "PNG")
+                            broll_files.append((png_img, clip, True))
+                        else:
+                            c_path = os.path.join(tmp, f"broll_{idx}.mp4")
+                            with open(c_path, "wb") as f:
+                                f.write(c_resp.content)
+                            broll_files.append((c_path, clip, False))
 
             cmd = ["ffmpeg", "-y", "-i", base_mp4]
-            for c_path, _ in broll_files:
-                cmd.extend(["-i", c_path])
+            for c_path, clip, is_img in broll_files:
+                if is_img:
+                    s_sec = max(0.0, float(clip.get("startMs", 0)) / 1000.0)
+                    e_sec = max(s_sec + 0.5, float(clip.get("endMs", 5000)) / 1000.0)
+                    cmd.extend(["-loop", "1", "-t", f"{e_sec - s_sec:.2f}", "-i", c_path])
+                else:
+                    cmd.extend(["-i", c_path])
 
             filter_parts = ["[0:v]scale=1080:1920,setsar=1[v0]"]
             last_v = "v0"
 
-            for i, (_, clip) in enumerate(broll_files):
+            for i, (_, clip, is_img) in enumerate(broll_files):
                 in_idx = i + 1
                 s_sec = max(0.0, float(clip.get("startMs", 0)) / 1000.0)
                 e_sec = max(s_sec + 0.5, float(clip.get("endMs", 5000)) / 1000.0)
                 offset_sec = max(0.0, float(clip.get("startOffsetSec", 0)))
-                filter_parts.append(
-                    f"[{in_idx}:v]trim=start={offset_sec}:duration={e_sec - s_sec},setpts=PTS-STARTPTS+{s_sec}/TB,"
-                    f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[b{i}]"
-                )
+                if is_img:
+                    filter_parts.append(
+                        f"[{in_idx}:v]zoompan=z='min(zoom+0.0007,1.08)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25,"
+                        f"setpts=PTS-STARTPTS+{s_sec}/TB,setsar=1[b{i}]"
+                    )
+                else:
+                    filter_parts.append(
+                        f"[{in_idx}:v]trim=start={offset_sec}:duration={e_sec - s_sec},setpts=PTS-STARTPTS+{s_sec}/TB,"
+                        f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[b{i}]"
+                    )
                 filter_parts.append(
                     f"[{last_v}][b{i}]overlay=0:0:enable='between(t,{s_sec:.2f},{e_sec:.2f})'[vb{i}]"
                 )
