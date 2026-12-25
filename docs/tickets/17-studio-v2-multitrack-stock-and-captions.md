@@ -2,7 +2,7 @@
 
 **Module:** Studio Editor & Compositing
 **Blocked by:** 07, 08b, 11, 16b
-**Status:** todo
+**Status:** done
 
 **What to build:**
 Upgrade Studio Editor (`/projects/[id]/edit`), `@sceneflow/timeline-schema`, stock media search, and Modal FFmpeg compositing so creators can build rich multi-source videos with full visual control:
@@ -25,8 +25,8 @@ Upgrade Studio Editor (`/projects/[id]/edit`), `@sceneflow/timeline-schema`, sto
    - Exported MP4 matches the interactive Studio preview.
 
 **Acceptance criteria:**
-- [ ] `SceneGraphSchema` supports `brollTracks` and `captionStyle` (`size`, `xPct`, `yPct`) with backward compatibility and unit tests.
-- [ ] `GET /api/media/search` queries Pexels/Pixabay when keys are configured (with demo fallback when empty), enforces auth (`403`), rate limiting (`429`), and bounded retries (`maxAttempts = 3`).
-- [ ] Studio Editor supports multi-clip B-roll timeline (`startSec`–`endSec`), stock search modal/drawer, `+ Add Source` with custom `startSec`–`endSec`, `S/M/L/XL` caption size selector, and mouse drag-and-drop caption positioning.
-- [ ] Modal `POST /compose` renders the composited MP4 with B-rolls, medallion, captions, and source overlays; `workers` invokes `/compose` when `brollTracks` / `captionStyle` / `citations` are present.
-- [ ] Jest unit & integration tests + Cypress E2E (`studio-v2.cy.ts`) pass with CI green.
+- [x] `SceneGraphSchema` supports `brollTracks` and `captionStyle` (`size`, `xPct`, `yPct`) with backward compatibility and unit tests.
+- [x] `GET /api/media/search` queries Pexels/Pixabay/Unsplash when keys are configured (with demo fallback when empty), enforces auth (`403`), rate limiting (`429`), and bounded retries (`maxAttempts = 3`).
+- [x] Studio Editor supports multi-clip B-roll timeline (`startSec`–`endSec`), stock search modal/drawer, `+ Add Source` with custom `startSec`–`endSec`, `S/M/L/XL` caption size selector, and mouse drag-and-drop caption positioning.
+- [x] Modal `POST /compose` renders the composited MP4 with B-rolls, medallion, captions, and source overlays; `workers` invokes `/compose` when `brollTracks` / `captionStyle` / `citations` are present.
+- [x] Jest unit & integration tests + Cypress E2E (`studio-v2.cy.ts`) pass with CI green.
