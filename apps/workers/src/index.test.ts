@@ -398,4 +398,99 @@ describe("runSegmentedRenderJob (Ticket 07 — B-Roll Lip-Sync Skip)", () => {
     expect(resumed.status).toBe("completed");
     expect(avatarCalls.length - callsBeforeResume).toBe(1);
   });
+
+  it("invokes composeVideo with brollTracks, captionStyle, and timed citations when present", async () => {
+    const composeCalls: Array<{
+      baseVideoUrl: string;
+      brollCount: number;
+      captionSize?: string;
+      citationsCount: number;
+    }> = [];
+
+    const mockRouter = {
+      getVoiceProvider: () => ({
+        id: "mock-voice",
+        tier: "open_source" as const,
+        synthesize: async () => ({ audioUrl: "https://r2.example.com/audio.wav", durationMs: 4000 }),
+      }),
+      getAvatarProvider: () => ({
+        id: "mock-avatar",
+        tier: "open_source" as const,
+        renderTalkingHead: async () => ({ videoUrl: "https://r2.example.com/base.mp4" }),
+      }),
+      getSearchProvider: () => ({ id: "mock", search: async () => [] }),
+      getCharacterImageProvider: () => ({
+        id: "mock-img",
+        tier: "open_source" as const,
+        generateCharacterSheet: async () => ({ baseImageUrl: "https://r2.example.com/c.png", pulidEmbeddingRef: "p" }),
+      }),
+    } as never;
+
+    const sceneGraph: SceneGraph = {
+      projectId: "proj-compose",
+      language: "en",
+      rtl: false,
+      fps: 30,
+      aspectRatio: "9:16",
+      characterId: "char-1",
+      captionStyle: { size: "L", xPct: 50, yPct: 30 },
+      brollTracks: [
+        {
+          id: "b1",
+          url: "https://cdn.example.com/broll.mp4",
+          title: "B-Roll 1",
+          source: "pexels",
+          startMs: 1000,
+          endMs: 3500,
+          fit: "cover",
+          audioMode: "mute",
+          showAvatarMedallion: true,
+          startOffsetSec: 0,
+        },
+      ],
+      segments: [
+        {
+          id: "s1",
+          role: "intro",
+          startMs: 0,
+          endMs: 4000,
+          scriptText: "Hello SceneFlow world",
+          skipLipSyncOnFullBroll: false,
+          words: [],
+          citations: [
+            {
+              id: "c1",
+              claimText: "99% speed",
+              sourceTitle: "Benchmark 2026",
+              sourceUrl: "https://example.com",
+              verified: true,
+              enabled: true,
+              startMs: 500,
+              endMs: 3000,
+            },
+          ],
+        },
+      ],
+    };
+
+    const result = await runSegmentedRenderJob({
+      sceneGraph,
+      router: mockRouter,
+      composeVideo: async (input) => {
+        composeCalls.push({
+          baseVideoUrl: input.baseVideoUrl,
+          brollCount: input.brollTracks.length,
+          captionSize: input.captionStyle?.size,
+          citationsCount: input.citations.length,
+        });
+        return { videoUrl: "https://r2.example.com/composed-final.mp4" };
+      },
+    });
+
+    expect(composeCalls).toHaveLength(1);
+    expect(composeCalls[0].brollCount).toBe(1);
+    expect(composeCalls[0].captionSize).toBe("L");
+    expect(composeCalls[0].citationsCount).toBe(1);
+    expect(result.renderUrl).toBe("https://r2.example.com/composed-final.mp4");
+  });
 });

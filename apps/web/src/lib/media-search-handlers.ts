@@ -1,0 +1,148 @@
+import { NextResponse } from "next/server";
+import { isWorkspaceMember, type DrizzleDb } from "@sceneflow/db";
+import { fetchWithBoundedRetry } from "@sceneflow/provider-router";
+import { getRuntimeDb } from "./db-runtime";
+import { checkRateLimit } from "./rate-limit";
+import { isValidUuid } from "./validation";
+
+export interface StockMediaItem {
+  id: string;
+  title: string;
+  url: string;
+  thumbnailUrl?: string;
+  durationSec: number;
+  source: "pexels" | "pixabay";
+}
+
+export interface MediaSearchDeps {
+  db?: DrizzleDb;
+  pexelsApiKey?: string;
+  pixabayApiKey?: string;
+  fetchFn?: typeof fetch;
+  backoffMs?: number;
+}
+
+const DEMO_FALLBACK_CLIPS: StockMediaItem[] = [
+  {
+    id: "demo-pexels-studio",
+    title: "AI Studio Desk (Demo Stock)",
+    url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+    durationSec: 15,
+    source: "pexels",
+  },
+  {
+    id: "demo-pixabay-tech",
+    title: "Modern Tech Workspace (Demo Stock)",
+    url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+    durationSec: 15,
+    source: "pixabay",
+  },
+];
+
+export async function handleMediaSearch(req: Request, deps: MediaSearchDeps = {}) {
+  try {
+    const url = new URL(req.url);
+    const workspaceId = url.searchParams.get("workspaceId");
+    const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
+    const query = (url.searchParams.get("q") ?? "").trim();
+    const provider = url.searchParams.get("provider") ?? "all";
+
+    if (!workspaceId || !userId || !isValidUuid(workspaceId)) {
+      return NextResponse.json({ error: "Valid workspaceId and userId are required" }, { status: 400 });
+    }
+
+    const rl = checkRateLimit(`media-search:${workspaceId}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Too many media search requests" }, { status: 429 });
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const pexelsKey = deps.pexelsApiKey ?? process.env.PEXELS_API_KEY ?? "";
+    const pixabayKey = deps.pixabayApiKey ?? process.env.PIXABAY_API_KEY ?? "";
+
+    if (!pexelsKey && !pixabayKey) {
+      return NextResponse.json(
+        {
+          items: DEMO_FALLBACK_CLIPS,
+          mode: "demo_fallback",
+        },
+        { status: 200 },
+      );
+    }
+
+    const searchQ = encodeURIComponent(query || "technology");
+    const items: StockMediaItem[] = [];
+
+    if (pexelsKey && (provider === "all" || provider === "pexels")) {
+      const res = await fetchWithBoundedRetry(
+        `https://api.pexels.com/videos/search?query=${searchQ}&per_page=6`,
+        {
+          headers: { Authorization: pexelsKey },
+        },
+        { fetchFn: deps.fetchFn, backoffMs: deps.backoffMs },
+      );
+      const data = (await res.json()) as {
+        videos?: Array<{
+          id: number;
+          duration?: number;
+          image?: string;
+          video_files?: Array<{ link: string; quality?: string; width?: number }>;
+        }>;
+      };
+      for (const v of data.videos ?? []) {
+        const file =
+          v.video_files?.find((f) => f.quality === "hd") ?? v.video_files?.[0];
+        if (file?.link) {
+          items.push({
+            id: `pexels-${v.id}`,
+            title: query ? `Pexels: ${query} #${v.id}` : `Pexels Clip #${v.id}`,
+            url: file.link,
+            thumbnailUrl: v.image,
+            durationSec: v.duration ?? 10,
+            source: "pexels",
+          });
+        }
+      }
+    }
+
+    if (pixabayKey && (provider === "all" || provider === "pixabay")) {
+      const res = await fetchWithBoundedRetry(
+        `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${searchQ}&per_page=6`,
+        {},
+        { fetchFn: deps.fetchFn, backoffMs: deps.backoffMs },
+      );
+      const data = (await res.json()) as {
+        hits?: Array<{
+          id: number;
+          tags?: string;
+          duration?: number;
+          videos?: { medium?: { url?: string }; small?: { url?: string } };
+        }>;
+      };
+      for (const h of data.hits ?? []) {
+        const videoUrl = h.videos?.medium?.url ?? h.videos?.small?.url;
+        if (videoUrl) {
+          items.push({
+            id: `pixabay-${h.id}`,
+            title: h.tags ? `Pixabay: ${h.tags.split(",")[0].trim()}` : `Pixabay Clip #${h.id}`,
+            url: videoUrl,
+            durationSec: h.duration ?? 10,
+            source: "pixabay",
+          });
+        }
+      }
+    }
+
+    return NextResponse.json({ items, mode: "live" }, { status: 200 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to search stock media" },
+      { status: 500 },
+    );
+  }
+}

@@ -113,4 +113,40 @@ describe("SceneGraphSchema", () => {
     });
     expect(cutAt25.durationMs).toBe(21000);
   });
+
+  it("validates brollTracks and captionStyle (S/M/L/XL + xPct/yPct)", () => {
+    const parsed = SceneGraphSchema.parse({
+      projectId: "proj_v2",
+      characterId: "char_01",
+      captionStyle: { size: "XL", xPct: 50, yPct: 25 },
+      brollTracks: [
+        {
+          id: "broll_1",
+          url: "https://player.vimeo.com/external/demo.mp4",
+          title: "City Timelapse",
+          source: "pexels",
+          startMs: 4000,
+          endMs: 9000,
+          fit: "cover",
+          audioMode: "duck_20db",
+          showAvatarMedallion: true,
+          startOffsetSec: 0,
+        },
+      ],
+      segments: [
+        {
+          id: "seg_intro",
+          role: "intro",
+          startMs: 0,
+          endMs: 4000,
+          scriptText: "Hook",
+        },
+      ],
+    });
+
+    expect(parsed.captionStyle?.size).toBe("XL");
+    expect(parsed.captionStyle?.yPct).toBe(25);
+    expect(parsed.brollTracks).toHaveLength(1);
+    expect(parsed.brollTracks?.[0].source).toBe("pexels");
+  });
 });

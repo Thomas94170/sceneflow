@@ -1,6 +1,8 @@
 import {
+  composeModalVideo,
   concatModalVideos,
   createDefaultProviderRouter,
+  type ComposeVideoPayload,
   type ProviderRouter,
   type ProviderTier,
 } from "@sceneflow/provider-router";
@@ -36,6 +38,7 @@ export interface RunSegmentedRenderInput {
   maxAttemptsPerStep?: number;
   retryBackoffMs?: number;
   uploadToR2?: (key: string) => Promise<string>;
+  composeVideo?: (payload: ComposeVideoPayload) => Promise<{ videoUrl: string } | null>;
 }
 
 export interface RunSegmentedRenderResult {
@@ -207,9 +210,41 @@ export async function runSegmentedRenderJob(
     concatenatedUrl = merged?.videoUrl;
   }
 
-  const renderUrl = input.uploadToR2
+  let renderUrl = input.uploadToR2
     ? await withBoundedRetry(() => input.uploadToR2!(r2Key), retryOpts)
     : concatenatedUrl ?? realSegmentVideos[0] ?? `https://r2.sceneflow.local/${r2Key}`;
+
+  const brollTracks = input.sceneGraph.brollTracks ?? [];
+  const enabledCitations = updatedSegments.flatMap((s) =>
+    (s.citations ?? []).filter((c) => c.enabled),
+  );
+  const allWords = updatedSegments.flatMap((s) => s.words ?? []);
+  const needsCompositing =
+    brollTracks.length > 0 ||
+    Boolean(input.sceneGraph.captionStyle) ||
+    enabledCitations.length > 0;
+
+  if (needsCompositing && !renderUrl.includes("sceneflow.local")) {
+    const composeFn =
+      input.composeVideo ??
+      ((payload: ComposeVideoPayload) => composeModalVideo(payload, { backoffMs: retryOpts.backoffMs }));
+    const composed = await composeFn({
+      baseVideoUrl: renderUrl,
+      brollTracks,
+      captionStyle: input.sceneGraph.captionStyle,
+      citations: enabledCitations.map((c) => ({
+        sourceTitle: c.sourceTitle,
+        startMs: c.startMs,
+        endMs: c.endMs,
+        verified: c.verified,
+      })),
+      words: allWords,
+    });
+    if (composed?.videoUrl) {
+      renderUrl = composed.videoUrl;
+    }
+  }
+
   checkpoint.generatedUrls.push(renderUrl);
 
   return {

@@ -189,6 +189,59 @@ export async function concatModalVideos(
   return data.videoUrl ? { videoUrl: data.videoUrl } : null;
 }
 
+export interface ComposeVideoPayload {
+  baseVideoUrl: string;
+  brollTracks: Array<{
+    url: string;
+    startMs: number;
+    endMs: number;
+    fit?: "contain" | "cover";
+    audioMode?: "mute" | "duck_20db" | "original_only";
+    showAvatarMedallion?: boolean;
+    startOffsetSec?: number;
+  }>;
+  captionStyle?: {
+    size?: "S" | "M" | "L" | "XL";
+    xPct?: number;
+    yPct?: number;
+  };
+  citations: Array<{
+    sourceTitle: string;
+    startMs: number;
+    endMs: number;
+    verified?: boolean;
+  }>;
+  words: Array<{
+    word: string;
+    startMs: number;
+    endMs: number;
+  }>;
+}
+
+export async function composeModalVideo(
+  payload: ComposeVideoPayload,
+  opts: AdapterHttpOptions = {},
+): Promise<{ videoUrl: string } | null> {
+  const endpoint = opts.endpointUrl ?? process.env.MODAL_ENDPOINT_URL;
+  const token = opts.apiKey ?? process.env.MODAL_API_TOKEN;
+  if (!endpoint) return null;
+
+  const res = await fetchWithBoundedRetry(
+    `${endpoint.replace(/\/$/, "")}/compose`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    },
+    { fetchFn: opts.fetchFn, backoffMs: opts.backoffMs },
+  );
+  const data = (await res.json()) as { videoUrl?: string };
+  return data.videoUrl ? { videoUrl: data.videoUrl } : null;
+}
+
 export class HttpModalCharacterImageProvider implements CharacterImageProvider {
   readonly id = "flux-pulid-serverless";
   readonly tier: ProviderTier = "open_source";

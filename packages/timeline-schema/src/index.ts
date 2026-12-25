@@ -55,6 +55,26 @@ export const SceneSegmentSchema = z.object({
 
 export const DurationModeSchema = z.enum(["auto", "manual"]);
 export const EndBehaviorSchema = z.enum(["stop_on_speech_end", "hold_until_target", "cut_at_sec"]);
+export const CaptionSizeSchema = z.enum(["S", "M", "L", "XL"]);
+
+export const CaptionStyleSchema = z.object({
+  size: CaptionSizeSchema.default("M"),
+  xPct: z.number().min(5).max(95).default(50),
+  yPct: z.number().min(8).max(92).default(72),
+});
+
+export const BrollTrackClipSchema = z.object({
+  id: z.string(),
+  url: z.string().url(),
+  title: z.string().default("B-Roll Clip"),
+  source: z.enum(["upload", "pexels", "pixabay"]).default("upload"),
+  startMs: z.number().nonnegative(),
+  endMs: z.number().positive(),
+  fit: BackgroundFitSchema.default("cover"),
+  audioMode: BackgroundAudioModeSchema.default("mute"),
+  showAvatarMedallion: z.boolean().default(true),
+  startOffsetSec: z.number().nonnegative().default(0),
+});
 
 export const SceneGraphSchema = z.object({
   projectId: z.string(),
@@ -68,8 +88,14 @@ export const SceneGraphSchema = z.object({
   introDurationSec: z.number().positive().optional(),
   endBehavior: EndBehaviorSchema.optional(),
   cutAtSec: z.number().positive().optional(),
+  captionStyle: CaptionStyleSchema.optional(),
+  brollTracks: z.array(BrollTrackClipSchema).optional(),
   segments: z.array(SceneSegmentSchema).min(1),
 });
+
+export type CaptionSize = z.infer<typeof CaptionSizeSchema>;
+export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
+export type BrollTrackClip = z.infer<typeof BrollTrackClipSchema>;
 
 export type SceneSegment = z.infer<typeof SceneSegmentSchema>;
 export type SceneGraph = z.infer<typeof SceneGraphSchema>;

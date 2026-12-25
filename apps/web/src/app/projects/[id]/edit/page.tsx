@@ -8,6 +8,8 @@ import type {
   AvatarOverlay,
   BackgroundAudioMode,
   BackgroundFit,
+  BrollTrackClip,
+  CaptionSize,
   SceneGraph,
   SceneSegment,
 } from "@sceneflow/timeline-schema";
@@ -52,6 +54,18 @@ export default function ProjectStudioEditPage({
   const [playheadMs, setPlayheadMs] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const [draggingCaption, setDraggingCaption] = useState(false);
+  const [stockQuery, setStockQuery] = useState("");
+  const [stockResults, setStockResults] = useState<
+    Array<{ id: string; title: string; url: string; durationSec: number; source: "pexels" | "pixabay" }>
+  >([]);
+  const [searchingStock, setSearchingStock] = useState(false);
+  const [showAddSource, setShowAddSource] = useState(false);
+  const [newSourceTitle, setNewSourceTitle] = useState("");
+  const [newSourceUrl, setNewSourceUrl] = useState("");
+  const [newSourceStartSec, setNewSourceStartSec] = useState(2);
+  const [newSourceEndSec, setNewSourceEndSec] = useState(7);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [factChecking, setFactChecking] = useState(false);
@@ -106,6 +120,146 @@ export default function ProjectStudioEditPage({
       .catch(() => setCharacters([]));
   }, [projectId, selected]);
 
+  async function onSearchStockMedia() {
+    if (!selected || searchingStock) return;
+    setSearchingStock(true);
+    try {
+      const qs = new URLSearchParams({
+        workspaceId: selected.workspaceId,
+        userId: selected.userId,
+        q: stockQuery.trim() || "technology",
+      });
+      const res = await fetch(`/api/media/search?${qs.toString()}`);
+      const data = (await res.json()) as {
+        items?: Array<{ id: string; title: string; url: string; durationSec: number; source: "pexels" | "pixabay" }>;
+      };
+      setStockResults(data.items ?? []);
+    } catch {
+      setStockResults([]);
+    } finally {
+      setSearchingStock(false);
+    }
+  }
+
+  function addBrollTrackClip(input: {
+    url: string;
+    title: string;
+    source: "upload" | "pexels" | "pixabay";
+    durationSec?: number;
+  }) {
+    setSceneGraph((prev) => {
+      if (!prev) return prev;
+      const existing = prev.brollTracks ?? [];
+      const lastEndMs = existing.length > 0 ? Math.max(...existing.map((c) => c.endMs)) : 3000;
+      const clipDurationMs = Math.min(8000, Math.max(3000, (input.durationSec ?? 5) * 1000));
+      const nextClip: BrollTrackClip = {
+        id: `broll-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        url: input.url,
+        title: input.title,
+        source: input.source,
+        startMs: lastEndMs,
+        endMs: lastEndMs + clipDurationMs,
+        fit: "cover",
+        audioMode: "mute",
+        showAvatarMedallion: true,
+        startOffsetSec: 0,
+      };
+      return { ...prev, brollTracks: [...existing, nextClip] };
+    });
+  }
+
+  function updateBrollClip(clipId: string, patch: Partial<BrollTrackClip>) {
+    setSceneGraph((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        brollTracks: (prev.brollTracks ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+      };
+    });
+  }
+
+  function removeBrollClip(clipId: string) {
+    setSceneGraph((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        brollTracks: (prev.brollTracks ?? []).filter((c) => c.id !== clipId),
+      };
+    });
+  }
+
+  function onAddCustomSource() {
+    if (!newSourceTitle.trim() || !newSourceUrl.trim()) return;
+    const startMs = Math.max(0, Math.round(newSourceStartSec * 1000));
+    const endMs = Math.max(startMs + 500, Math.round(newSourceEndSec * 1000));
+    const citId = `cit-${Date.now()}`;
+    setSceneGraph((prev) => {
+      if (!prev || !prev.segments.length) return prev;
+      const targetSeg = prev.segments.find((s) => startMs >= s.startMs && startMs < s.endMs) ?? prev.segments[0];
+      return {
+        ...prev,
+        segments: prev.segments.map((seg) =>
+          seg.id === targetSeg.id
+            ? {
+                ...seg,
+                citations: [
+                  ...(seg.citations ?? []),
+                  {
+                    id: citId,
+                    claimText: newSourceTitle.trim(),
+                    sourceTitle: newSourceTitle.trim(),
+                    sourceUrl: newSourceUrl.trim(),
+                    verified: true,
+                    enabled: true,
+                    startMs,
+                    endMs,
+                  },
+                ],
+              }
+            : seg,
+        ),
+      };
+    });
+    setClaims((prev) => [
+      ...prev,
+      {
+        id: citId,
+        claimText: newSourceTitle.trim(),
+        sourceTitle: newSourceTitle.trim(),
+        sourceUrl: newSourceUrl.trim(),
+        verificationStatus: "verified",
+        overlayEnabled: true,
+        timecodeStartMs: startMs,
+        timecodeEndMs: endMs,
+      },
+    ]);
+    setNewSourceTitle("");
+    setNewSourceUrl("");
+    setShowAddSource(false);
+  }
+
+  function handlePreviewPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (!draggingCaption || !previewRef.current) return;
+    const rect = previewRef.current.getBoundingClientRect();
+    const rawX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+    const rawY = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100;
+    const clampedX = Math.max(10, Math.min(90, rawX));
+    const snappedX = clampedX >= 46 && clampedX <= 54 ? 50 : Math.round(clampedX);
+    const clampedY = Math.round(Math.max(12, Math.min(88, rawY)));
+    setSceneGraph((prev) =>
+      prev
+        ? {
+            ...prev,
+            captionStyle: {
+              size: prev.captionStyle?.size ?? "M",
+              xPct: snappedX,
+              yPct: clampedY,
+            },
+          }
+        : prev,
+    );
+  }
+
   const totalDurationMs = useMemo(() => {
     if (!sceneGraph?.segments?.length) return 15000;
     return Math.max(...sceneGraph.segments.map((s) => s.endMs));
@@ -130,26 +284,33 @@ export default function ProjectStudioEditPage({
     );
   }, [sceneGraph, playheadMs]);
 
+  const activeBrollClip = useMemo(() => {
+    const tracks = sceneGraph?.brollTracks ?? [];
+    return tracks.find((c) => playheadMs >= c.startMs && playheadMs < c.endMs) ?? null;
+  }, [sceneGraph?.brollTracks, playheadMs]);
+
+  const activeBrollUrl = activeBrollClip?.url ?? activeSegment?.brollMediaUrl;
+
   useEffect(() => {
     const el = videoRef.current;
-    if (!el || !activeSegment?.brollMediaUrl) return;
+    if (!el || !activeBrollUrl) return;
     if (playing) {
       void el.play().catch(() => {});
     } else {
       el.pause();
     }
-  }, [playing, activeSegment?.brollMediaUrl]);
+  }, [playing, activeBrollUrl]);
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!el || !activeSegment?.brollMediaUrl || playing) return;
-    const targetSec =
-      Math.max(0, (playheadMs - activeSegment.startMs) / 1000) +
-      (activeSegment.startOffsetSec ?? 0);
+    if (!el || !activeBrollUrl || playing) return;
+    const baseStartMs = activeBrollClip ? activeBrollClip.startMs : activeSegment?.startMs ?? 0;
+    const offsetSec = activeBrollClip ? activeBrollClip.startOffsetSec : activeSegment?.startOffsetSec ?? 0;
+    const targetSec = Math.max(0, (playheadMs - baseStartMs) / 1000) + offsetSec;
     if (Number.isFinite(el.duration) && el.duration > 0) {
       el.currentTime = targetSec % el.duration;
     }
-  }, [playheadMs, playing, activeSegment]);
+  }, [playheadMs, playing, activeBrollUrl, activeBrollClip, activeSegment]);
 
   const avatarImageUrl = useMemo(() => {
     if (!characters.length) return null;
@@ -768,6 +929,149 @@ export default function ProjectStudioEditPage({
                 gap: 10,
               }}
             >
+              <strong style={{ fontSize: 12, color: "#a5b4fc" }}>
+                MULTI-CLIP B-ROLL TRACK &amp; STOCK SEARCH (PEXELS / PIXABAY)
+              </strong>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  data-testid="stock-search-input"
+                  placeholder="Search free stock videos (e.g. studio, city, code)..."
+                  value={stockQuery}
+                  onChange={(e) => setStockQuery(e.target.value)}
+                  style={{ flex: 1, padding: 8, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa", fontSize: 12 }}
+                />
+                <button
+                  type="button"
+                  data-testid="stock-search-btn"
+                  onClick={() => void onSearchStockMedia()}
+                  disabled={searchingStock}
+                  style={{ padding: "8px 12px", borderRadius: 6, border: "1px solid #6366f1", background: "#1e1b4b", color: "#fafafa", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                >
+                  {searchingStock ? "..." : "Search"}
+                </button>
+              </div>
+
+              {stockResults.length > 0 && (
+                <div style={{ display: "grid", gap: 6, maxHeight: 160, overflowY: "auto" }}>
+                  {stockResults.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: 8, borderRadius: 6, background: "#18181b", border: "1px solid #27272a", fontSize: 11 }}
+                    >
+                      <span style={{ color: "#e4e4e7" }}>
+                        [{item.source.toUpperCase()}] {item.title} ({item.durationSec}s)
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`add-stock-${item.id}`}
+                        onClick={() =>
+                          addBrollTrackClip({
+                            url: item.url,
+                            title: item.title,
+                            source: item.source,
+                            durationSec: item.durationSec,
+                          })
+                        }
+                        style={{ padding: "4px 8px", borderRadius: 6, border: "none", background: "#4f46e5", color: "#fff", fontSize: 11, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}
+                      >
+                        + Add Clip
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {selected && (
+                <VideoUploadInput
+                  workspaceId={selected.workspaceId}
+                  userId={selected.userId}
+                  currentUrl=""
+                  onUploaded={(url) =>
+                    addBrollTrackClip({
+                      url,
+                      title: "Uploaded B-Roll",
+                      source: "upload",
+                      durationSec: 5,
+                    })
+                  }
+                  onClear={() => {}}
+                />
+              )}
+
+              {(sceneGraph.brollTracks ?? []).map((clip, cIdx) => (
+                <div
+                  key={clip.id}
+                  data-testid={`broll-track-item-${cIdx}`}
+                  style={{ padding: 10, borderRadius: 8, background: "#18181b", border: "1px solid #27272a", display: "grid", gap: 6, fontSize: 11 }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong style={{ color: "#fafafa" }}>
+                      Clip {cIdx + 1}: {clip.title}
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => removeBrollClip(clip.id)}
+                      style={{ fontSize: 11, background: "transparent", border: "none", color: "#f87171", cursor: "pointer" }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                    <label style={{ color: "#a1a1aa" }}>
+                      Start (s)
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={clip.startMs / 1000}
+                        onChange={(e) =>
+                          updateBrollClip(clip.id, {
+                            startMs: Math.max(0, Math.round((Number(e.target.value) || 0) * 1000)),
+                          })
+                        }
+                        style={{ width: "100%", marginTop: 2, padding: 5, borderRadius: 5, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                      />
+                    </label>
+                    <label style={{ color: "#a1a1aa" }}>
+                      End (s)
+                      <input
+                        type="number"
+                        min={0.5}
+                        step={0.5}
+                        value={clip.endMs / 1000}
+                        onChange={(e) =>
+                          updateBrollClip(clip.id, {
+                            endMs: Math.max(clip.startMs + 500, Math.round((Number(e.target.value) || 1) * 1000)),
+                          })
+                        }
+                        style={{ width: "100%", marginTop: 2, padding: 5, borderRadius: 5, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                      />
+                    </label>
+                    <label style={{ color: "#a1a1aa", display: "flex", alignItems: "center", gap: 4, paddingTop: 14 }}>
+                      <input
+                        type="checkbox"
+                        checked={clip.showAvatarMedallion}
+                        onChange={(e) =>
+                          updateBrollClip(clip.id, { showAvatarMedallion: e.target.checked })
+                        }
+                      />
+                      Medallion
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div
+              style={{
+                background: "#111115",
+                border: "1px solid #27272a",
+                borderRadius: 12,
+                padding: 14,
+                display: "grid",
+                gap: 10,
+              }}
+            >
               <strong style={{ fontSize: 12, color: "#a5b4fc" }}>DURATION &amp; END-OF-SPEECH CONTROLS</strong>
               <label style={{ fontSize: 11, color: "#d4d4d8", display: "grid", gap: 4 }}>
                 Duration Mode
@@ -911,6 +1215,10 @@ export default function ProjectStudioEditPage({
 
           <aside style={{ display: "grid", gap: 16, alignContent: "start" }}>
             <div
+              ref={previewRef}
+              onPointerMove={handlePreviewPointerMove}
+              onPointerUp={() => setDraggingCaption(false)}
+              onPointerLeave={() => setDraggingCaption(false)}
               data-testid="remotion-preview"
               style={{
                 position: "relative",
@@ -933,10 +1241,10 @@ export default function ProjectStudioEditPage({
               {activeSegment?.audioUrl && !activeSegment.audioUrl.includes("sceneflow.local") && (
                 <audio ref={audioRef} src={activeSegment.audioUrl} preload="auto" />
               )}
-              {activeSegment?.brollMediaUrl && (
+              {activeBrollUrl && (
                 <video
                   ref={videoRef}
-                  src={activeSegment.brollMediaUrl}
+                  src={activeBrollUrl}
                   preload="auto"
                   muted
                   loop
@@ -946,7 +1254,7 @@ export default function ProjectStudioEditPage({
                     inset: 0,
                     width: "100%",
                     height: "100%",
-                    objectFit: activeSegment.backgroundFit === "cover" ? "cover" : "contain",
+                    objectFit: (activeBrollClip?.fit ?? activeSegment?.backgroundFit) === "cover" ? "cover" : "contain",
                     opacity: 0.85,
                     zIndex: 1,
                     pointerEvents: "none",
@@ -957,6 +1265,7 @@ export default function ProjectStudioEditPage({
               {activeSegment &&
                 !activeSegment.skipLipSyncOnFullBroll &&
                 activeSegment.avatarOverlay?.enabled !== false &&
+                (activeBrollClip ? activeBrollClip.showAvatarMedallion : true) &&
                 (() => {
                   const pos = activeSegment.avatarOverlay?.position ?? "bottom-right";
                   const sizeKey = activeSegment.avatarOverlay?.size ?? "M";
@@ -1009,38 +1318,60 @@ export default function ProjectStudioEditPage({
                 </span>
               </div>
 
+              <div
+                dir={sceneGraph.rtl ? "rtl" : "ltr"}
+                data-testid="preview-caption-chunk"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  setDraggingCaption(true);
+                }}
+                title="Drag to move captions"
+                style={{
+                  position: "absolute",
+                  left: `${sceneGraph.captionStyle?.xPct ?? 50}%`,
+                  top: `${sceneGraph.captionStyle?.yPct ?? 72}%`,
+                  transform: "translate(-50%, -50%)",
+                  zIndex: 4,
+                  maxWidth: "90%",
+                  display: "inline-flex",
+                  flexWrap: "wrap",
+                  justifyContent: "center",
+                  gap: "6px",
+                  background: "rgba(9, 9, 11, 0.85)",
+                  padding: "8px 14px",
+                  borderRadius: 10,
+                  border: draggingCaption ? "1.5px solid #818cf8" : "1px solid transparent",
+                  fontSize:
+                    sceneGraph.captionStyle?.size === "S"
+                      ? 13
+                      : sceneGraph.captionStyle?.size === "L"
+                        ? 22
+                        : sceneGraph.captionStyle?.size === "XL"
+                          ? 27
+                          : 17,
+                  fontWeight: 800,
+                  lineHeight: 1.3,
+                  cursor: "grab",
+                  userSelect: "none",
+                }}
+              >
+                {activeCaptionChunk.words.length > 0 ? (
+                  activeCaptionChunk.words.map((w, idx) => (
+                    <span
+                      key={`${w}-${idx}`}
+                      style={{
+                        color: idx === activeCaptionChunk.activeIndex ? "#facc15" : "#ffffff",
+                      }}
+                    >
+                      {w}
+                    </span>
+                  ))
+                ) : (
+                  <span style={{ color: "#a1a1aa" }}>...</span>
+                )}
+              </div>
+
               <div style={{ position: "relative", zIndex: 3, textAlign: "center", padding: "16px 8px" }}>
-                <div
-                  dir={sceneGraph.rtl ? "rtl" : "ltr"}
-                  data-testid="preview-caption-chunk"
-                  style={{
-                    display: "inline-flex",
-                    flexWrap: "wrap",
-                    justifyContent: "center",
-                    gap: "6px",
-                    background: "rgba(9, 9, 11, 0.85)",
-                    padding: "8px 14px",
-                    borderRadius: 10,
-                    fontSize: 18,
-                    fontWeight: 800,
-                    lineHeight: 1.3,
-                  }}
-                >
-                  {activeCaptionChunk.words.length > 0 ? (
-                    activeCaptionChunk.words.map((w, idx) => (
-                      <span
-                        key={`${w}-${idx}`}
-                        style={{
-                          color: idx === activeCaptionChunk.activeIndex ? "#facc15" : "#ffffff",
-                        }}
-                      >
-                        {w}
-                      </span>
-                    ))
-                  ) : (
-                    <span style={{ color: "#a1a1aa" }}>...</span>
-                  )}
-                </div>
                 {activeSegment?.citations
                   ?.filter((c) => c.enabled && playheadMs >= c.startMs && playheadMs <= c.endMs)
                   .slice(0, 1)
@@ -1096,6 +1427,59 @@ export default function ProjectStudioEditPage({
               </div>
             </div>
 
+            <div
+              style={{
+                background: "#111115",
+                border: "1px solid #27272a",
+                borderRadius: 10,
+                padding: 10,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                fontSize: 11,
+              }}
+            >
+              <span style={{ color: "#d4d4d8" }}>
+                Captions (drag on video · {sceneGraph.captionStyle?.xPct ?? 50}%, {sceneGraph.captionStyle?.yPct ?? 72}%)
+              </span>
+              <div style={{ display: "flex", gap: 4 }}>
+                {(["S", "M", "L", "XL"] as CaptionSize[]).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    data-testid={`caption-size-${sz}`}
+                    onClick={() =>
+                      setSceneGraph((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              captionStyle: {
+                                size: sz,
+                                xPct: prev.captionStyle?.xPct ?? 50,
+                                yPct: prev.captionStyle?.yPct ?? 72,
+                              },
+                            }
+                          : prev,
+                      )
+                    }
+                    style={{
+                      padding: "4px 8px",
+                      borderRadius: 6,
+                      border: (sceneGraph.captionStyle?.size ?? "M") === sz ? "1px solid #6366f1" : "1px solid #3f3f46",
+                      background: (sceneGraph.captionStyle?.size ?? "M") === sz ? "#1e1b4b" : "#18181b",
+                      color: "#fafafa",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {latestRenderUrl && (
               <div
                 data-testid="render-output"
@@ -1137,27 +1521,95 @@ export default function ProjectStudioEditPage({
                 gap: 10,
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
                 <strong style={{ fontSize: 13 }}>Fact-Check &amp; Citations ({claims.length})</strong>
-                <button
-                  type="button"
-                  disabled={factChecking}
-                  data-testid="run-fact-check-btn"
-                  onClick={onRunFactCheck}
-                  style={{
-                    fontSize: 12,
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "1px solid #3f3f46",
-                    background: factChecking ? "#27272a" : "#18181b",
-                    color: "#fafafa",
-                    fontWeight: 600,
-                    cursor: factChecking ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {factChecking ? "Checking..." : "Run Fact-Check"}
-                </button>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    data-testid="add-source-toggle-btn"
+                    onClick={() => setShowAddSource((s) => !s)}
+                    style={{
+                      fontSize: 12,
+                      padding: "6px 10px",
+                      borderRadius: 6,
+                      border: "1px solid #6366f1",
+                      background: "#1e1b4b",
+                      color: "#fafafa",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    + Add Source
+                  </button>
+                  <button
+                    type="button"
+                    disabled={factChecking}
+                    data-testid="run-fact-check-btn"
+                    onClick={onRunFactCheck}
+                    style={{
+                      fontSize: 12,
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "1px solid #3f3f46",
+                      background: factChecking ? "#27272a" : "#18181b",
+                      color: "#fafafa",
+                      fontWeight: 600,
+                      cursor: factChecking ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {factChecking ? "Checking..." : "Run Fact-Check"}
+                  </button>
+                </div>
               </div>
+
+              {showAddSource && (
+                <div style={{ padding: 10, borderRadius: 8, background: "#18181b", border: "1px solid #3f3f46", display: "grid", gap: 6, fontSize: 11 }}>
+                  <input
+                    placeholder="Source Title (e.g. MIT AI Report 2026)"
+                    value={newSourceTitle}
+                    onChange={(e) => setNewSourceTitle(e.target.value)}
+                    style={{ padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                  />
+                  <input
+                    placeholder="Source URL (https://...)"
+                    value={newSourceUrl}
+                    onChange={(e) => setNewSourceUrl(e.target.value)}
+                    style={{ padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                  />
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                    <label style={{ color: "#a1a1aa" }}>
+                      Show From (sec)
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={newSourceStartSec}
+                        onChange={(e) => setNewSourceStartSec(Math.max(0, Number(e.target.value) || 0))}
+                        style={{ width: "100%", marginTop: 2, padding: 5, borderRadius: 5, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                      />
+                    </label>
+                    <label style={{ color: "#a1a1aa" }}>
+                      Until (sec)
+                      <input
+                        type="number"
+                        min={0.5}
+                        step={0.5}
+                        value={newSourceEndSec}
+                        onChange={(e) => setNewSourceEndSec(Math.max(0.5, Number(e.target.value) || 1))}
+                        style={{ width: "100%", marginTop: 2, padding: 5, borderRadius: 5, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="confirm-add-source-btn"
+                    onClick={onAddCustomSource}
+                    style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#4f46e5", color: "#fff", fontWeight: 600, cursor: "pointer" }}
+                  >
+                    Save Source to Timeline
+                  </button>
+                </div>
+              )}
               {claims.map((c) => (
                 <div
                   key={c.id}
