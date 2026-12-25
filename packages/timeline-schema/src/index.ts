@@ -79,6 +79,7 @@ export const BrollTrackClipSchema = z.object({
 
 export const SceneGraphSchema = z.object({
   projectId: z.string(),
+  appId: z.string().optional(),
   language: LanguageCodeSchema.default("en"),
   rtl: z.boolean().default(false),
   fps: z.number().int().positive().default(30),

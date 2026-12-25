@@ -1,236 +1,574 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import {
+  SCENEFLOW_APPS,
+  STARTER_TEMPLATES,
+  getAppById,
+  getStarterTemplateById,
+  type StarterTemplate,
+} from "@/lib/apps-catalog";
+import { readClientSession } from "@/lib/client-session";
 
-interface DashboardProject {
+interface AvatarOption {
   id: string;
-  title: string;
-  status: string;
+  name: string;
 }
 
-export default function DashboardPage() {
-  const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
+function PromptHubContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const initialAppId = searchParams.get("app") || "script-to-video";
+  const initialTemplateId = searchParams.get("template");
+
+  const [selectedAppId, setSelectedAppId] = useState(
+    getAppById(initialAppId)?.id ?? "script-to-video",
+  );
+  const [promptText, setPromptText] = useState("");
+  const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9">(
+    getAppById(initialAppId)?.defaultAspectRatio ?? "9:16",
+  );
+  const [durationMode, setDurationMode] = useState<"auto" | "manual">("auto");
+  const [targetDurationSec, setTargetDurationSec] = useState<number>(30);
+  const [characterId, setCharacterId] = useState<string>("");
+  const [generateAbHooks, setGenerateAbHooks] = useState<boolean>(true);
+  const [configOpen, setConfigOpen] = useState(false);
+
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [userId, setUserId] = useState("");
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
-  const [characterCount, setCharacterCount] = useState(0);
-  const [projects, setProjects] = useState<DashboardProject[]>([]);
+  const [avatars, setAvatars] = useState<AvatarOption[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!selected) {
-      setCreditBalance(null);
-      setCharacterCount(0);
-      setProjects([]);
+    const appParam = searchParams.get("app");
+    if (appParam && getAppById(appParam)) {
+      const app = getAppById(appParam)!;
+      setSelectedAppId(app.id);
+      setAspectRatio(app.defaultAspectRatio);
+    }
+    const tplParam = searchParams.get("template");
+    if (tplParam) {
+      const tpl = getStarterTemplateById(tplParam);
+      if (tpl) applyTemplate(tpl);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    const session = readClientSession();
+    if (!session.userId) return;
+    setUserId(session.userId);
+
+    fetch(`/api/workspaces?userId=${encodeURIComponent(session.userId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { workspaces?: Array<{ id: string }> } | null) => {
+        const list = d?.workspaces ?? [];
+        const activeId =
+          (session.workspaceId && list.find((w) => w.id === session.workspaceId)?.id) ||
+          list[0]?.id ||
+          "";
+        if (!activeId) return;
+        setWorkspaceId(activeId);
+
+        const qs = new URLSearchParams({ workspaceId: activeId, userId: session.userId! });
+        fetch(`/api/billing?${qs.toString()}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((b: { creditBalance?: number } | null) => {
+            if (typeof b?.creditBalance === "number") setCreditBalance(b.creditBalance);
+          })
+          .catch(() => {});
+
+        fetch(`/api/library/characters?${qs.toString()}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((c: { characters?: AvatarOption[] } | null) => {
+            const chars = c?.characters ?? [];
+            setAvatars(chars);
+            if (chars[0]) setCharacterId(chars[0].id);
+          })
+          .catch(() => {});
+      })
+      .catch(() => {});
+  }, []);
+
+  const currentApp = getAppById(selectedAppId) ?? SCENEFLOW_APPS[0];
+
+  function applyTemplate(tpl: StarterTemplate) {
+    setSelectedAppId(tpl.appId);
+    setAspectRatio(tpl.aspectRatio);
+    setDurationMode(tpl.durationMode);
+    setTargetDurationSec(tpl.targetDurationSec);
+    setGenerateAbHooks(tpl.generateAbHooks);
+    setPromptText(tpl.promptTemplate);
+  }
+
+  async function handleStartCreating(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    if (!userId || !workspaceId) {
+      router.push("/login");
       return;
     }
-    const qs = new URLSearchParams({
-      workspaceId: selected.workspaceId,
-      userId: selected.userId,
-    });
 
-    fetch(`/api/billing?${qs.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { creditBalance?: number } | null) => {
-        if (typeof d?.creditBalance === "number") setCreditBalance(d.creditBalance);
-      })
-      .catch(() => {});
+    const trimmed = promptText.trim();
+    if (!trimmed) {
+      setError("Describe your video, paste a script, or enter an article URL first.");
+      return;
+    }
 
-    fetch(`/api/library/characters?${qs.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { characters?: Array<{ id: string }> } | null) => {
-        setCharacterCount(d?.characters?.length ?? 0);
-      })
-      .catch(() => {});
+    setSubmitting(true);
+    try {
+      const isUrl = /^https?:\/\/\S+$/i.test(trimmed);
+      const derivedTitle = isUrl
+        ? `${currentApp.title} — ${new URL(trimmed).hostname}`
+        : trimmed.split(/[.!?\n]/)[0]?.slice(0, 56).trim() || currentApp.title;
 
-    fetch(`/api/projects?${qs.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { projects?: DashboardProject[] } | null) => {
-        setProjects(d?.projects ?? []);
-      })
-      .catch(() => {});
-  }, [selected]);
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId,
+          userId,
+          title: derivedTitle,
+          appId: currentApp.id,
+          briefText: isUrl ? `Create a video summarizing: ${trimmed}` : trimmed,
+          sourceUrl: isUrl ? trimmed : undefined,
+          characterId: characterId || undefined,
+          aspectRatio,
+          durationMode,
+          targetDurationSec: durationMode === "manual" ? targetDurationSec : undefined,
+        }),
+      });
+
+      const data = (await res.json()) as { project?: { id: string }; error?: string };
+      if (!res.ok || !data.project?.id) {
+        setError(data.error ?? "Unable to create video project.");
+        return;
+      }
+
+      router.push(`/projects/${data.project.id}/edit`);
+    } catch {
+      setError("Network error while creating your video project.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const matchingTemplates = STARTER_TEMPLATES.filter((t) => t.appId === currentApp.id);
+  const visibleTemplates =
+    matchingTemplates.length >= 2 ? matchingTemplates : STARTER_TEMPLATES.slice(0, 4);
+
+  const activeConfigCount =
+    1 + (characterId ? 1 : 0) + (durationMode === "manual" ? 1 : 0) + (generateAbHooks ? 1 : 0);
 
   return (
-    <div style={{ minHeight: "100vh", background: "#09090b", color: "#fafafa", padding: 32 }}>
-      <div style={{ maxWidth: 1080, margin: "0 auto" }}>
-        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20, flexWrap: "wrap", gap: 12 }}>
-          <div>
-            <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>SceneFlow Studio</h1>
-            <p style={{ fontSize: 13, color: "#a1a1aa", margin: "4px 0 0" }}>
-              {selected
-                ? `${selected.workspaceName} · ${creditBalance !== null ? `${creditBalance} credits` : "Loading credits..."}`
-                : "Sign in to start creating high-retention AI videos."}
-            </p>
-          </div>
-          <nav style={{ display: "flex", gap: 14, fontSize: 13, alignItems: "center", flexWrap: "wrap" }}>
-            <Link href="/analytics" style={{ color: "#a1a1aa", textDecoration: "none" }}>Analytics</Link>
-            <Link href="/calendar" style={{ color: "#a1a1aa", textDecoration: "none" }}>Calendar</Link>
-            <Link href="/automations" style={{ color: "#a1a1aa", textDecoration: "none" }}>Automations</Link>
-            <Link href="/settings/team" style={{ color: "#a1a1aa", textDecoration: "none" }}>Team</Link>
-            <Link href="/settings/integrations" style={{ color: "#a1a1aa", textDecoration: "none" }}>Integrations</Link>
-            <Link href="/settings/billing" style={{ color: "#34d399", textDecoration: "none", fontWeight: 600 }}>Billing</Link>
-          </nav>
-        </header>
+    <div
+      style={{
+        minHeight: "100vh",
+        background: "#09090b",
+        color: "#fafafa",
+        padding: "48px 32px 64px",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+      }}
+    >
+      <div style={{ width: "100%", maxWidth: 820, display: "grid", gap: 36, marginTop: 28 }}>
+        {/* Main Prompt Hero */}
+        <section style={{ display: "grid", gap: 20 }}>
+          <h1
+            style={{
+              fontSize: 34,
+              fontWeight: 700,
+              textAlign: "center",
+              margin: 0,
+              letterSpacing: "-0.02em",
+            }}
+          >
+            What video will you create?
+          </h1>
 
-        <WorkspaceSelector onSelect={setSelected} />
-
-        <section
-          data-testid="guided-funnel-checklist"
-          style={{
-            border: "1px solid #27272a",
-            background: "#111115",
-            borderRadius: 14,
-            padding: 24,
-            marginBottom: 24,
-            display: "grid",
-            gap: 16,
-          }}
-        >
-          <div>
-            <h2 style={{ fontSize: 17, fontWeight: 700, margin: 0 }}>Your 3-Step Video Launch</h2>
-            <p style={{ fontSize: 13, color: "#a1a1aa", margin: "4px 0 0" }}>
-              Follow these steps in order to go from avatar setup to your first rendered video.
-            </p>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
-            <Link
-              href="/library/characters"
+          <form
+            onSubmit={handleStartCreating}
+            style={{
+              position: "relative",
+              background: "#121216",
+              border: "1px solid #27272a",
+              borderRadius: 18,
+              padding: 18,
+              display: "grid",
+              gap: 14,
+              boxShadow: "0 18px 48px rgba(0, 0, 0, 0.35)",
+            }}
+          >
+            <textarea
+              data-testid="director-prompt-input"
+              value={promptText}
+              onChange={(e) => setPromptText(e.target.value)}
+              placeholder={currentApp.defaultPromptPlaceholder}
+              rows={5}
               style={{
-                padding: 16,
-                borderRadius: 10,
-                border: characterCount > 0 ? "1px solid #10b981" : "1.5px solid #6366f1",
-                background: "#18181b",
+                width: "100%",
+                background: "transparent",
+                border: "none",
+                outline: "none",
+                resize: "vertical",
                 color: "#fafafa",
-                textDecoration: "none",
-                display: "grid",
-                gap: 6,
+                fontSize: 15,
+                lineHeight: 1.55,
+                fontFamily: "inherit",
+              }}
+            />
+
+            {/* Bottom Controls inside Prompt Box */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                flexWrap: "wrap",
               }}
             >
-              <span style={{ fontSize: 12, fontWeight: 700, color: characterCount > 0 ? "#34d399" : "#818cf8" }}>
-                {characterCount > 0 ? `✓ STEP 1 DONE (${characterCount} Avatar)` : "STEP 1 · REQUIRED"}
-              </span>
-              <strong style={{ fontSize: 15 }}>Create your Avatar</strong>
-              <span style={{ fontSize: 12, color: "#a1a1aa" }}>
-                Upload your photo + voice &amp; record 5–15s consent.
-              </span>
-            </Link>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {/* App Selector */}
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "6px 12px",
+                    borderRadius: 999,
+                    background: "#1a1a20",
+                    border: "1px solid #2e2e36",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: "#fafafa",
+                  }}
+                >
+                  <span
+                    style={{
+                      padding: "2px 6px",
+                      borderRadius: 5,
+                      background: currentApp.accentColor,
+                      color: "#09090b",
+                      fontSize: 10,
+                      fontWeight: 800,
+                    }}
+                  >
+                    {currentApp.badge}
+                  </span>
+                  <select
+                    aria-label="Select workflow app"
+                    value={selectedAppId}
+                    onChange={(e) => {
+                      const nextApp = getAppById(e.target.value);
+                      setSelectedAppId(e.target.value);
+                      if (nextApp) setAspectRatio(nextApp.defaultAspectRatio);
+                    }}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      color: "#fafafa",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      outline: "none",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {SCENEFLOW_APPS.map((app) => (
+                      <option key={app.id} value={app.id} style={{ background: "#18181b" }}>
+                        {app.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-            <Link
-              href="/library/brand"
-              style={{
-                padding: 16,
-                borderRadius: 10,
-                border: "1px solid #27272a",
-                background: "#18181b",
-                color: "#fafafa",
-                textDecoration: "none",
-                display: "grid",
-                gap: 6,
-              }}
-            >
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#a1a1aa" }}>STEP 2 · OPTIONAL</span>
-              <strong style={{ fontSize: 15 }}>Set Brand Kit &amp; C2PA</strong>
-              <span style={{ fontSize: 12, color: "#a1a1aa" }}>
-                Colors, multilingual fonts, and content credentials.
-              </span>
-            </Link>
+                {/* Credits / Budget Pill */}
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "7px 12px",
+                    borderRadius: 999,
+                    background: "#1a1a20",
+                    border: "1px solid #2e2e36",
+                    fontSize: 12,
+                    color: "#d4d4d8",
+                  }}
+                >
+                  <span style={{ color: "#a1a1aa" }}>Est.</span>
+                  <strong>~{currentApp.estimatedCredits} credits</strong>
+                  {creditBalance !== null && (
+                    <span style={{ color: "#71717a" }}>· {creditBalance} left</span>
+                  )}
+                </div>
 
-            <Link
-              href="/projects/new"
-              style={{
-                padding: 16,
-                borderRadius: 10,
-                border: projects.length > 0 ? "1px solid #10b981" : "1.5px solid #10b981",
-                background: "#18181b",
-                color: "#fafafa",
-                textDecoration: "none",
-                display: "grid",
-                gap: 6,
-              }}
-            >
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#34d399" }}>
-                {projects.length > 0 ? `✓ STEP 3 (${projects.length} Project)` : "STEP 3 · CREATE VIDEO"}
-              </span>
-              <strong style={{ fontSize: 15 }}>Create &amp; Render Video</strong>
-              <span style={{ fontSize: 12, color: "#a1a1aa" }}>
-                Write your script, add B-rolls/sources, and export MP4.
-              </span>
-            </Link>
-          </div>
+                {/* Configuration Popover Trigger */}
+                <button
+                  type="button"
+                  onClick={() => setConfigOpen((v) => !v)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 7,
+                    padding: "7px 12px",
+                    borderRadius: 999,
+                    background: configOpen ? "#27272a" : "#1a1a20",
+                    border: "1px solid #2e2e36",
+                    color: "#fafafa",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  <span>⚙ Configuration</span>
+                  <span
+                    style={{
+                      padding: "1px 6px",
+                      borderRadius: 999,
+                      background: "#3f3f46",
+                      fontSize: 11,
+                    }}
+                  >
+                    {activeConfigCount}
+                  </span>
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                data-testid="start-creating-button"
+                style={{
+                  padding: "9px 18px",
+                  borderRadius: 999,
+                  border: "none",
+                  background: submitting ? "#52525b" : "#f4f4f5",
+                  color: "#09090b",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: submitting ? "not-allowed" : "pointer",
+                }}
+              >
+                {submitting ? "Creating..." : "Start creating ↗"}
+              </button>
+            </div>
+
+            {/* Configuration Popover (4 essential settings) */}
+            {configOpen && (
+              <div
+                data-testid="prompt-configuration-panel"
+                style={{
+                  padding: 16,
+                  borderRadius: 12,
+                  background: "#18181d",
+                  border: "1px solid #2e2e38",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                  gap: 12,
+                }}
+              >
+                <label style={{ display: "grid", gap: 6, fontSize: 12 }}>
+                  <span style={{ color: "#a1a1aa", fontWeight: 600 }}>Format</span>
+                  <select
+                    value={aspectRatio}
+                    onChange={(e) => setAspectRatio(e.target.value as "9:16" | "16:9")}
+                    style={selectStyle}
+                  >
+                    <option value="9:16">9:16 Vertical (Reels / TikTok)</option>
+                    <option value="16:9">16:9 Landscape (YouTube)</option>
+                  </select>
+                </label>
+
+                <label style={{ display: "grid", gap: 6, fontSize: 12 }}>
+                  <span style={{ color: "#a1a1aa", fontWeight: 600 }}>Avatar</span>
+                  <select
+                    value={characterId}
+                    onChange={(e) => setCharacterId(e.target.value)}
+                    style={selectStyle}
+                  >
+                    <option value="">None (Voiceover only)</option>
+                    {avatars.map((av) => (
+                      <option key={av.id} value={av.id}>
+                        {av.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label style={{ display: "grid", gap: 6, fontSize: 12 }}>
+                  <span style={{ color: "#a1a1aa", fontWeight: 600 }}>Duration</span>
+                  <select
+                    value={durationMode === "auto" ? "auto" : String(targetDurationSec)}
+                    onChange={(e) => {
+                      if (e.target.value === "auto") {
+                        setDurationMode("auto");
+                      } else {
+                        setDurationMode("manual");
+                        setTargetDurationSec(Number(e.target.value));
+                      }
+                    }}
+                    style={selectStyle}
+                  >
+                    <option value="auto">Auto-fit to speech</option>
+                    <option value="15">Target 15s</option>
+                    <option value="30">Target 30s</option>
+                    <option value="60">Target 60s</option>
+                  </select>
+                </label>
+
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 12,
+                    color: "#e4e4e7",
+                    paddingTop: 18,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={generateAbHooks}
+                    onChange={(e) => setGenerateAbHooks(e.target.checked)}
+                  />
+                  <span>Generate A/B Hooks</span>
+                </label>
+              </div>
+            )}
+
+            {error && (
+              <p style={{ margin: 0, fontSize: 12, color: "#fda4af" }}>{error}</p>
+            )}
+          </form>
         </section>
 
-        <section
-          style={{
-            border: "1px solid #27272a",
-            background: "#111115",
-            borderRadius: 14,
-            padding: 20,
-            display: "grid",
-            gap: 12,
-          }}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <strong style={{ fontSize: 15 }}>Your Video Projects ({projects.length})</strong>
+        {/* Templates Strip below Prompt Box */}
+        <section style={{ display: "grid", gap: 16 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              borderBottom: "1px solid #1f1f24",
+              paddingBottom: 10,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span
+                style={{
+                  padding: "2px 7px",
+                  borderRadius: 5,
+                  background: currentApp.accentColor,
+                  color: "#09090b",
+                  fontSize: 11,
+                  fontWeight: 800,
+                }}
+              >
+                {currentApp.badge}
+              </span>
+              <strong style={{ fontSize: 14 }}>{currentApp.title} templates</strong>
+            </div>
             <Link
-              href="/projects/new"
+              href="/apps"
+              style={{ fontSize: 12, color: "#a1a1aa", textDecoration: "none", fontWeight: 600 }}
+            >
+              All apps →
+            </Link>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+              gap: 12,
+            }}
+          >
+            {visibleTemplates.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => applyTemplate(tpl)}
+                style={{
+                  textAlign: "left",
+                  padding: 16,
+                  minHeight: 156,
+                  borderRadius: 14,
+                  border:
+                    initialTemplateId === tpl.id
+                      ? "1.5px solid #6366f1"
+                      : "1px solid #27272a",
+                  background: tpl.accentGradient,
+                  color: "#fafafa",
+                  cursor: "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "space-between",
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.06em",
+                    color: "#d4d4d8",
+                  }}
+                >
+                  {tpl.category} · {tpl.aspectRatio}
+                </span>
+                <div style={{ display: "grid", gap: 4 }}>
+                  <strong style={{ fontSize: 15, lineHeight: 1.25 }}>{tpl.title}</strong>
+                  <span style={{ fontSize: 12, color: "#a1a1aa", lineHeight: 1.35 }}>
+                    {tpl.subtitle}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "center", marginTop: 4 }}>
+            <Link
+              href="/library?tab=templates"
               style={{
-                background: "#10b981",
+                padding: "9px 18px",
+                borderRadius: 999,
+                background: "linear-gradient(90deg, #38bdf8 0%, #6366f1 100%)",
                 color: "#09090b",
-                padding: "7px 12px",
-                borderRadius: 8,
-                fontSize: 12,
+                fontSize: 13,
                 fontWeight: 700,
                 textDecoration: "none",
               }}
             >
-              + New Video
+              Browse all templates →
             </Link>
           </div>
-          {projects.length === 0 ? (
-            <p style={{ fontSize: 13, color: "#71717a", margin: 0 }}>
-              No videos yet. Start with Step 1 (Avatar) or click + New Video.
-            </p>
-          ) : (
-            <div style={{ display: "grid", gap: 8 }}>
-              {projects.map((p) => (
-                <div
-                  key={p.id}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 12px",
-                    borderRadius: 8,
-                    background: "#18181b",
-                    border: "1px solid #27272a",
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 14 }}>{p.title}</div>
-                    <div style={{ fontSize: 11, color: "#a1a1aa" }}>Status: {p.status}</div>
-                  </div>
-                  <Link
-                    href={`/projects/${encodeURIComponent(p.id)}/edit`}
-                    style={{
-                      padding: "6px 12px",
-                      borderRadius: 6,
-                      background: "#1e1b4b",
-                      border: "1px solid #6366f1",
-                      color: "#c7d2fe",
-                      fontSize: 12,
-                      fontWeight: 600,
-                      textDecoration: "none",
-                    }}
-                  >
-                    Open Studio →
-                  </Link>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
       </div>
     </div>
+  );
+}
+
+const selectStyle: React.CSSProperties = {
+  padding: "7px 10px",
+  borderRadius: 8,
+  border: "1px solid #2e2e38",
+  background: "#121216",
+  color: "#fafafa",
+  fontSize: 12,
+};
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: 48, color: "#a1a1aa" }}>Loading studio...</div>}>
+      <PromptHubContent />
+    </Suspense>
   );
 }
