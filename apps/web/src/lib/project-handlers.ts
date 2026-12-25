@@ -4,6 +4,7 @@ import {
   commitAbHooksVariants,
   commitProjectRender,
   createProjectWithInitialVariant,
+  deleteProjectById,
   getProjectById,
   getWorkspaceById,
   isWorkspaceMember,
@@ -38,9 +39,11 @@ import {
   type AbHooksCheckpoint,
   type RenderJobCheckpoint,
 } from "@sceneflow/workers";
+import { generateAiBriefScript, resolvePixabayStockClip } from "./ai-brief-service";
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
 import { repurposeProjectWithSaga, type RepurposeRenderer } from "./repurpose-service";
+import { STARTER_VOICES } from "./starter-voices";
 import { getStorageCleaner, refreshR2SignedUrlIfNeeded, type StorageCleaner } from "./storage";
 import { isValidHttpUrl, isValidUuid } from "./validation";
 
@@ -117,6 +120,9 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       idempotencyKey?: string;
       title?: string;
       appId?: string;
+      voiceId?: string;
+      useAiScript?: boolean;
+      generateAbHooks?: boolean;
       briefText?: string;
       sourceUrl?: string;
       characterId?: string;
@@ -201,6 +207,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
     let compiledSceneGraph;
     let systemPrompt = "";
 
+    let finalProjectTitle = body.title.trim();
     if (body.sceneGraph !== undefined) {
       const parsed = SceneGraphSchema.safeParse(body.sceneGraph);
       if (!parsed.success) {
@@ -218,12 +225,35 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         );
       }
       const effectiveCharacterId = body.characterId?.trim() || "voiceover-default";
+      const starterVoice = STARTER_VOICES.find((v) => v.id === body.voiceId);
+      const effectiveLanguage = (starterVoice?.language ?? body.language ?? "en") as LanguageCode;
+
+      let effectiveBrief = body.briefText ?? "";
+      let autoBgVideoUrl = trimmedBgVideoUrl;
+
+      if (body.useAiScript) {
+        const aiResult = await generateAiBriefScript({
+          briefText: effectiveBrief,
+          sourceUrl: trimmedSourceUrl || undefined,
+          appId: body.appId?.trim(),
+          language: starterVoice?.language ?? "en",
+          generateAbHooks: body.generateAbHooks,
+        });
+        effectiveBrief = `${aiResult.introText} ${aiResult.bodyText}`;
+        if (aiResult.mode === "ai" && aiResult.title) {
+          finalProjectTitle = aiResult.title;
+        }
+        if (!autoBgVideoUrl) {
+          autoBgVideoUrl = await resolvePixabayStockClip(aiResult.stockQuery);
+        }
+      }
+
       const compiled = compileSceneGraphFromBrief({
         projectId,
         characterId: effectiveCharacterId,
-        briefText: body.briefText ?? "",
-        sourceUrl: body.sourceUrl?.trim() || undefined,
-        language: body.language ?? "en",
+        briefText: effectiveBrief,
+        sourceUrl: trimmedSourceUrl || undefined,
+        language: effectiveLanguage,
         aspectRatio: body.aspectRatio ?? "9:16",
         playbook: workspace.playbookType,
         brandTone,
@@ -232,18 +262,19 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       compiledSceneGraph = {
         ...compiled.sceneGraph,
         appId: body.appId?.trim() || undefined,
+        voiceId: body.voiceId?.trim() || undefined,
         durationMode: body.durationMode ?? "auto",
         targetDurationSec: body.targetDurationSec,
         introDurationSec: body.introDurationSec,
         endBehavior: body.endBehavior ?? "stop_on_speech_end",
         cutAtSec: body.cutAtSec,
       };
-      if (trimmedBgVideoUrl) {
+      if (autoBgVideoUrl) {
         compiledSceneGraph = {
           ...compiledSceneGraph,
           segments: compiledSceneGraph.segments.map((seg) => ({
             ...seg,
-            brollMediaUrl: trimmedBgVideoUrl,
+            brollMediaUrl: autoBgVideoUrl,
             avatarOverlay: {
               enabled: true,
               shape: "circle" as const,
@@ -262,7 +293,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
     const { project, variant } = await createProjectWithInitialVariant(db, {
       id: projectId,
       workspaceId: body.workspaceId,
-      title: body.title.trim(),
+      title: finalProjectTitle,
       sceneGraphJson: compiledSceneGraph as unknown as Record<string, unknown>,
       format: mapAspectRatioToVariantFormat(compiledSceneGraph.aspectRatio),
     });
@@ -787,5 +818,36 @@ export async function handleRepurposeProject(
     const message = err instanceof Error ? err.message : "Repurpose failed";
     const status = message === "Insufficient credits" ? 402 : 400;
     return NextResponse.json({ error: message }, { status });
+  }
+}
+
+export async function handleDeleteProject(
+  req: Request,
+  projectId: string,
+  deps: ProjectDeps = {},
+) {
+  try {
+    const url = new URL(req.url);
+    const workspaceId = url.searchParams.get("workspaceId");
+    const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
+
+    if (!workspaceId || !userId || !isValidUuid(workspaceId) || !isValidUuid(projectId)) {
+      return NextResponse.json(
+        { error: "Valid workspaceId, userId, and projectId are required" },
+        { status: 400 },
+      );
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const deleted = await deleteProjectById(db, workspaceId, projectId);
+    return NextResponse.json({ deleted }, { status: 200 });
+  } catch (err) {
+    console.error("[projects/delete] DELETE error:", err);
+    return NextResponse.json({ error: "Failed to delete project" }, { status: 500 });
   }
 }
