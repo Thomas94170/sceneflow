@@ -1372,3 +1372,74 @@ export async function completePaidSignupAtomic(
     };
   });
 }
+
+export async function listSavedMediaByWorkspace(db: DrizzleDb, workspaceId: string) {
+  return db
+    .select()
+    .from(schema.workspaceSavedMedia)
+    .where(eq(schema.workspaceSavedMedia.workspaceId, workspaceId));
+}
+
+export async function saveMediaToWorkspace(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    provider: "pixabay" | "unsplash";
+    externalId: string;
+    mediaType: "video" | "image";
+    title: string;
+    previewUrl: string;
+    thumbnailUrl?: string | null;
+    aspectRatio?: string;
+  },
+) {
+  const existing = await db
+    .select()
+    .from(schema.workspaceSavedMedia)
+    .where(
+      and(
+        eq(schema.workspaceSavedMedia.workspaceId, input.workspaceId),
+        eq(schema.workspaceSavedMedia.provider, input.provider),
+        eq(schema.workspaceSavedMedia.externalId, input.externalId),
+      ),
+    )
+    .limit(1);
+
+  if (existing[0]) {
+    return existing[0];
+  }
+
+  const [created] = await db
+    .insert(schema.workspaceSavedMedia)
+    .values({
+      workspaceId: input.workspaceId,
+      provider: input.provider,
+      externalId: input.externalId,
+      mediaType: input.mediaType,
+      title: input.title,
+      previewUrl: input.previewUrl,
+      thumbnailUrl: input.thumbnailUrl ?? null,
+      aspectRatio: input.aspectRatio ?? "16:9",
+    })
+    .returning();
+
+  return created;
+}
+
+export async function deleteSavedMediaFromWorkspace(
+  db: DrizzleDb,
+  workspaceId: string,
+  savedMediaId: string,
+): Promise<boolean> {
+  const deleted = await db
+    .delete(schema.workspaceSavedMedia)
+    .where(
+      and(
+        eq(schema.workspaceSavedMedia.id, savedMediaId),
+        eq(schema.workspaceSavedMedia.workspaceId, workspaceId),
+      ),
+    )
+    .returning({ id: schema.workspaceSavedMedia.id });
+
+  return deleted.length > 0;
+}
