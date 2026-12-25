@@ -117,6 +117,13 @@ def fastapi_app():
     class ConcatRequest(BaseModel):
         videoUrls: list[str]
 
+    class ComposeRequest(BaseModel):
+        baseVideoUrl: str
+        brollTracks: list[dict] = []
+        captionStyle: Optional[dict] = None
+        citations: list[dict] = []
+        words: list[dict] = []
+
     class CharacterSheetRequest(BaseModel):
         prompt: str
 
@@ -288,6 +295,135 @@ def fastapi_app():
                 video_url = _upload_to_r2(
                     f.read(),
                     f"renders/final/{uuid.uuid4()}.mp4",
+                    "video/mp4",
+                )
+        return {"videoUrl": video_url}
+
+    @api.post("/compose", dependencies=[Depends(verify_bearer)])
+    async def compose_video(request: Request):
+        req = ComposeRequest.model_validate(await request.json())
+        import httpx
+
+        def _esc_drawtext(txt: str) -> str:
+            return (
+                txt.replace("\\", "\\\\")
+                .replace(":", "\\:")
+                .replace("'", "\\'")
+                .replace("%", "\\%")
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_mp4 = os.path.join(tmp, "base.mp4")
+            broll_files = []
+            async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
+                base_resp = await client.get(req.baseVideoUrl)
+                base_resp.raise_for_status()
+                with open(base_mp4, "wb") as f:
+                    f.write(base_resp.content)
+
+                for idx, clip in enumerate(req.brollTracks[:6]):
+                    clip_url = clip.get("url")
+                    if not clip_url:
+                        continue
+                    c_resp = await client.get(clip_url)
+                    if c_resp.status_code == 200:
+                        c_path = os.path.join(tmp, f"broll_{idx}.mp4")
+                        with open(c_path, "wb") as f:
+                            f.write(c_resp.content)
+                        broll_files.append((c_path, clip))
+
+            cmd = ["ffmpeg", "-y", "-i", base_mp4]
+            for c_path, _ in broll_files:
+                cmd.extend(["-i", c_path])
+
+            filter_parts = ["[0:v]scale=1080:1920,setsar=1[v0]"]
+            last_v = "v0"
+
+            for i, (_, clip) in enumerate(broll_files):
+                in_idx = i + 1
+                s_sec = max(0.0, float(clip.get("startMs", 0)) / 1000.0)
+                e_sec = max(s_sec + 0.5, float(clip.get("endMs", 5000)) / 1000.0)
+                offset_sec = max(0.0, float(clip.get("startOffsetSec", 0)))
+                filter_parts.append(
+                    f"[{in_idx}:v]trim=start={offset_sec}:duration={e_sec - s_sec},setpts=PTS-STARTPTS+{s_sec}/TB,"
+                    f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[b{i}]"
+                )
+                filter_parts.append(
+                    f"[{last_v}][b{i}]overlay=0:0:enable='between(t,{s_sec:.2f},{e_sec:.2f})'[vb{i}]"
+                )
+                last_v = f"vb{i}"
+                if clip.get("showAvatarMedallion", True):
+                    filter_parts.append(
+                        f"[0:v]scale=240:240:force_original_aspect_ratio=increase,crop=240:240[pip{i}]"
+                    )
+                    filter_parts.append(
+                        f"[{last_v}][pip{i}]overlay=W-w-40:H-h-180:enable='between(t,{s_sec:.2f},{e_sec:.2f})'[vp{i}]"
+                    )
+                    last_v = f"vp{i}"
+
+            # 4-word chunked captions
+            style = req.captionStyle or {}
+            size_map = {"S": 36, "M": 48, "L": 62, "XL": 78}
+            font_px = size_map.get(str(style.get("size", "M")), 48)
+            x_pct = float(style.get("xPct", 50))
+            y_pct = float(style.get("yPct", 72))
+
+            words = req.words or []
+            chunk_size = 4
+            for c_idx in range(0, len(words), chunk_size):
+                chunk = words[c_idx : c_idx + chunk_size]
+                if not chunk:
+                    continue
+                c_text = _esc_drawtext(" ".join(str(w.get("word", "")) for w in chunk))
+                c_start = float(chunk[0].get("startMs", 0)) / 1000.0
+                c_end = float(chunk[-1].get("endMs", 1000)) / 1000.0
+                filter_parts.append(
+                    f"[{last_v}]drawtext=text='{c_text}':fontcolor=white:fontsize={font_px}:"
+                    f"box=1:boxcolor=black@0.75:boxborderw=14:"
+                    f"x=(w-text_w)*{x_pct/100.0:.2f}:y=(h-text_h)*{y_pct/100.0:.2f}:"
+                    f"enable='between(t,{c_start:.2f},{c_end:.2f})'[vc{c_idx}]"
+                )
+                last_v = f"vc{c_idx}"
+
+            # Timed source overlays
+            for s_idx, cit in enumerate(req.citations[:8]):
+                s_title = _esc_drawtext(f"Source: {cit.get('sourceTitle', '')}")
+                s_start = float(cit.get("startMs", 0)) / 1000.0
+                s_end = float(cit.get("endMs", 3000)) / 1000.0
+                filter_parts.append(
+                    f"[{last_v}]drawtext=text='{s_title}':fontcolor=#34d399:fontsize=30:"
+                    f"box=1:boxcolor=black@0.75:boxborderw=10:"
+                    f"x=(w-text_w)/2:y=140:enable='between(t,{s_start:.2f},{s_end:.2f})'[vs{s_idx}]"
+                )
+                last_v = f"vs{s_idx}"
+
+            out_mp4 = os.path.join(tmp, "composed.mp4")
+            cmd.extend(
+                [
+                    "-filter_complex",
+                    ";".join(filter_parts),
+                    "-map",
+                    f"[{last_v}]",
+                    "-map",
+                    "0:a?",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-shortest",
+                    out_mp4,
+                ]
+            )
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            with open(out_mp4, "rb") as f:
+                video_url = _upload_to_r2(
+                    f.read(),
+                    f"renders/composed/{uuid.uuid4()}.mp4",
                     "video/mp4",
                 )
         return {"videoUrl": video_url}
