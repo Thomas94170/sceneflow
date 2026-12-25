@@ -138,3 +138,20 @@ export function createR2PresignedUrl(input: {
 
   return `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
 }
+
+/** Re-sign an R2 URL if it points to our private R2 endpoint, so expired signed URLs stay readable. */
+export function refreshR2SignedUrlIfNeeded(url: string, expiresInSec = 3600): string {
+  if (!url || !isR2Configured()) return url;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.hostname.endsWith(".r2.cloudflarestorage.com")) return url;
+    const bucket = process.env.R2_BUCKET_NAME ?? "sceneflow-media";
+    const prefix = `/${bucket}/`;
+    if (!parsed.pathname.startsWith(prefix)) return url;
+    const key = decodeURIComponent(parsed.pathname.slice(prefix.length));
+    if (!key) return url;
+    return createR2PresignedUrl({ method: "GET", key, expiresInSec });
+  } catch {
+    return url;
+  }
+}

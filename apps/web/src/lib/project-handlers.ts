@@ -7,6 +7,7 @@ import {
   getProjectById,
   getWorkspaceById,
   isWorkspaceMember,
+  listCharactersByWorkspace,
   listDirectorRulesByWorkspace,
   listProjectsByWorkspace,
   listProjectVariants,
@@ -40,7 +41,7 @@ import {
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
 import { repurposeProjectWithSaga, type RepurposeRenderer } from "./repurpose-service";
-import { getStorageCleaner, type StorageCleaner } from "./storage";
+import { getStorageCleaner, refreshR2SignedUrlIfNeeded, type StorageCleaner } from "./storage";
 import { isValidHttpUrl, isValidUuid } from "./validation";
 
 interface ProjectDeps {
@@ -448,12 +449,20 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
       generatedUrls: [],
     };
 
+    const workspaceChars = await listCharactersByWorkspace(db, body.workspaceId);
+    const matchedChar =
+      (parsed.data.characterId
+        ? workspaceChars.find((c) => c.id === parsed.data.characterId)
+        : undefined) ?? workspaceChars.find((c) => !c.baseImageUrl.includes("sceneflow.local")) ?? workspaceChars[0];
+
     let renderResult;
     try {
       renderResult = await runSegmentedRenderJob({
         sceneGraph: parsed.data,
         tier: policy.avatarTier,
         router: deps.router,
+        characterBaseImageUrl: matchedChar ? refreshR2SignedUrlIfNeeded(matchedChar.baseImageUrl) : undefined,
+        pulidEmbeddingRef: matchedChar?.pulidEmbeddingRef ?? undefined,
         checkpoint,
         retryBackoffMs: deps.retryBackoffMs ?? 0,
       });

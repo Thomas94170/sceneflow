@@ -110,7 +110,8 @@ def fastapi_app():
         voiceRefUrl: Optional[str] = None
 
     class LipSyncRequest(BaseModel):
-        imageUrl: str
+        imageUrl: Optional[str] = None
+        characterBaseImageUrl: Optional[str] = None
         audioUrl: str
         skipLipSyncOnFullBroll: Optional[bool] = False
 
@@ -158,8 +159,12 @@ def fastapi_app():
             aud_path = os.path.join(tmp, "audio.wav")
             out_mp4 = os.path.join(tmp, "avatar.mp4")
 
+            image_url = req.characterBaseImageUrl or req.imageUrl
+            if not image_url:
+                raise HTTPException(status_code=400, detail="imageUrl or characterBaseImageUrl is required")
+
             async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
-                img_resp = await client.get(req.imageUrl)
+                img_resp = await client.get(image_url)
                 img_resp.raise_for_status()
                 with open(img_raw, "wb") as f:
                     f.write(img_resp.content)

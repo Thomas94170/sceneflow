@@ -51,6 +51,7 @@ export default function ProjectStudioEditPage({
   const [playing, setPlaying] = useState(false);
   const [playheadMs, setPlayheadMs] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [factChecking, setFactChecking] = useState(false);
@@ -155,8 +156,19 @@ export default function ProjectStudioEditPage({
     const match = sceneGraph?.characterId
       ? characters.find((c) => c.id === sceneGraph.characterId)
       : undefined;
-    return (match ?? characters[0])?.baseImageUrl ?? null;
+    const realFallback = characters.find((c) => !c.baseImageUrl.includes("sceneflow.local"));
+    return (match ?? realFallback ?? characters[0])?.baseImageUrl ?? null;
   }, [characters, sceneGraph?.characterId]);
+
+  useEffect(() => {
+    const audioEl = audioRef.current;
+    if (!audioEl || !activeSegment?.audioUrl || activeSegment.audioUrl.includes("sceneflow.local")) return;
+    if (playing) {
+      void audioEl.play().catch(() => {});
+    } else {
+      audioEl.pause();
+    }
+  }, [playing, activeSegment?.audioUrl]);
 
   const activeCaptionChunk = useMemo(() => {
     if (!activeSegment) return { words: [] as string[], activeIndex: -1 };
@@ -801,6 +813,9 @@ export default function ProjectStudioEditPage({
                 justifyContent: "space-between",
               }}
             >
+              {activeSegment?.audioUrl && !activeSegment.audioUrl.includes("sceneflow.local") && (
+                <audio ref={audioRef} src={activeSegment.audioUrl} preload="auto" />
+              )}
               {activeSegment?.brollMediaUrl ? (
                 <video
                   ref={videoRef}

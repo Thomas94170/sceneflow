@@ -164,9 +164,12 @@ export async function runSegmentedRenderJob(
   }
 
   const r2Key = `renders/${input.sceneGraph.projectId}-${Date.now()}.mp4`;
+  const firstRenderedSegmentVideo = updatedSegments.find(
+    (s) => s.avatarVideoUrl && !s.avatarVideoUrl.includes("sceneflow.local"),
+  )?.avatarVideoUrl;
   const renderUrl = input.uploadToR2
     ? await withBoundedRetry(() => input.uploadToR2!(r2Key), retryOpts)
-    : `https://r2.sceneflow.local/${r2Key}`;
+    : firstRenderedSegmentVideo ?? `https://r2.sceneflow.local/${r2Key}`;
   checkpoint.generatedUrls.push(renderUrl);
 
   return {
