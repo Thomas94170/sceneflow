@@ -112,6 +112,10 @@ def fastapi_app():
         characterBaseImageUrl: Optional[str] = None
         audioUrl: str
         skipLipSyncOnFullBroll: Optional[bool] = False
+        targetDurationSec: Optional[float] = None
+
+    class ConcatRequest(BaseModel):
+        videoUrls: list[str]
 
     class CharacterSheetRequest(BaseModel):
         prompt: str
@@ -184,32 +188,39 @@ def fastapi_app():
                 canvas.paste(im, (x, y))
                 canvas.save(img_png, "PNG")
 
-            # Render talking-head video synced to audio duration with subtle motion
+            # Render talking-head video synced to audio (or padded to targetDurationSec)
+            ffmpeg_cmd = [
+                "ffmpeg",
+                "-y",
+                "-loop",
+                "1",
+                "-i",
+                img_png,
+                "-i",
+                aud_path,
+                "-vf",
+                "scale=1080:1920,zoompan=z='min(zoom+0.0005,1.06)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25",
+                "-af",
+                "apad",
+                "-c:v",
+                "libx264",
+                "-tune",
+                "stillimage",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+            ]
+            if req.targetDurationSec and req.targetDurationSec > 0:
+                ffmpeg_cmd.extend(["-t", f"{req.targetDurationSec:.2f}"])
+            else:
+                ffmpeg_cmd.append("-shortest")
+            ffmpeg_cmd.append(out_mp4)
+
             subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-loop",
-                    "1",
-                    "-i",
-                    img_png,
-                    "-i",
-                    aud_path,
-                    "-vf",
-                    "scale=1080:1920,zoompan=z='min(zoom+0.0005,1.06)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=25",
-                    "-c:v",
-                    "libx264",
-                    "-tune",
-                    "stillimage",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-shortest",
-                    out_mp4,
-                ],
+                ffmpeg_cmd,
                 check=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -219,6 +230,64 @@ def fastapi_app():
                 video_url = _upload_to_r2(
                     f.read(),
                     f"renders/video/{uuid.uuid4()}.mp4",
+                    "video/mp4",
+                )
+        return {"videoUrl": video_url}
+
+    @api.post("/concat", dependencies=[Depends(verify_bearer)])
+    async def concat_videos(request: Request):
+        req = ConcatRequest.model_validate(await request.json())
+        import httpx
+
+        if not req.videoUrls:
+            raise HTTPException(status_code=400, detail="videoUrls must not be empty")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            seg_paths = []
+            async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
+                for idx, url in enumerate(req.videoUrls):
+                    resp = await client.get(url)
+                    resp.raise_for_status()
+                    seg_path = os.path.join(tmp, f"seg_{idx}.mp4")
+                    with open(seg_path, "wb") as f:
+                        f.write(resp.content)
+                    seg_paths.append(seg_path)
+
+            list_path = os.path.join(tmp, "concat.txt")
+            with open(list_path, "w") as f:
+                for p in seg_paths:
+                    f.write(f"file '{p}'\n")
+
+            final_mp4 = os.path.join(tmp, "final.mp4")
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    list_path,
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    final_mp4,
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+            with open(final_mp4, "rb") as f:
+                video_url = _upload_to_r2(
+                    f.read(),
+                    f"renders/final/{uuid.uuid4()}.mp4",
                     "video/mp4",
                 )
         return {"videoUrl": video_url}

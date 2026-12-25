@@ -265,6 +265,7 @@ export default function ProjectStudioEditPage({
         creditBalance?: number;
         sceneGraph?: SceneGraph;
         variant?: VariantRecord;
+        durationWarnings?: string[];
         error?: string;
       };
       if (!res.ok || !data.renderUrl) {
@@ -279,9 +280,13 @@ export default function ProjectStudioEditPage({
         avatarCallsMade: data.avatarCallsMade ?? 0,
         creditBalance: data.creditBalance ?? 0,
       });
+      const warnSuffix =
+        data.durationWarnings && data.durationWarnings.length > 0
+          ? ` ⚠️ ${data.durationWarnings.join(" ")}`
+          : "";
       setStatus({
         type: "ok",
-        text: `Render complete! Skipped GPU lip-sync on ${data.lipSyncSkippedCount ?? 0} B-roll segment(s).`,
+        text: `Render complete! Skipped GPU lip-sync on ${data.lipSyncSkippedCount ?? 0} B-roll segment(s).${warnSuffix}`,
       });
     } catch {
       setStatus({ type: "error", text: "Network error while rendering." });
@@ -752,6 +757,118 @@ export default function ProjectStudioEditPage({
                 )}
               </div>
             ))}
+
+            <div
+              style={{
+                background: "#111115",
+                border: "1px solid #27272a",
+                borderRadius: 12,
+                padding: 14,
+                display: "grid",
+                gap: 10,
+              }}
+            >
+              <strong style={{ fontSize: 12, color: "#a5b4fc" }}>DURATION &amp; END-OF-SPEECH CONTROLS</strong>
+              <label style={{ fontSize: 11, color: "#d4d4d8", display: "grid", gap: 4 }}>
+                Duration Mode
+                <select
+                  value={sceneGraph.durationMode ?? "auto"}
+                  onChange={(e) =>
+                    setSceneGraph((prev) =>
+                      prev
+                        ? { ...prev, durationMode: e.target.value as "auto" | "manual" }
+                        : prev,
+                    )
+                  }
+                  style={{ padding: 7, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                >
+                  <option value="auto">Auto — Adapt Intro &amp; Body to speech (End when avatar finishes)</option>
+                  <option value="manual">Manual — Custom Intro &amp; Target Video Duration</option>
+                </select>
+              </label>
+
+              {(sceneGraph.durationMode ?? "auto") === "manual" && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                    Intro (sec)
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={sceneGraph.introDurationSec ?? 3}
+                      onChange={(e) =>
+                        setSceneGraph((prev) =>
+                          prev
+                            ? { ...prev, introDurationSec: Math.max(1, Number(e.target.value) || 3) }
+                            : prev,
+                        )
+                      }
+                      style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                    Target Total (sec)
+                    <input
+                      type="number"
+                      min={3}
+                      max={180}
+                      value={sceneGraph.targetDurationSec ?? 15}
+                      onChange={(e) =>
+                        setSceneGraph((prev) =>
+                          prev
+                            ? { ...prev, targetDurationSec: Math.max(3, Number(e.target.value) || 15) }
+                            : prev,
+                        )
+                      }
+                      style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: 11, color: "#a1a1aa", gridColumn: (sceneGraph.endBehavior ?? "stop_on_speech_end") === "cut_at_sec" ? "span 1" : "span 2" }}>
+                    If speech finishes early
+                    <select
+                      value={sceneGraph.endBehavior ?? "stop_on_speech_end"}
+                      onChange={(e) =>
+                        setSceneGraph((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                endBehavior: e.target.value as
+                                  | "stop_on_speech_end"
+                                  | "hold_until_target"
+                                  | "cut_at_sec",
+                              }
+                            : prev,
+                        )
+                      }
+                      style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                    >
+                      <option value="stop_on_speech_end">Cut right when avatar stops speaking</option>
+                      <option value="hold_until_target">Hold visual until target duration</option>
+                      <option value="cut_at_sec">Cut at exact second</option>
+                    </select>
+                  </label>
+                  {(sceneGraph.endBehavior ?? "stop_on_speech_end") === "cut_at_sec" && (
+                    <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                      Cut at (sec)
+                      <input
+                        type="number"
+                        min={2}
+                        max={180}
+                        value={sceneGraph.cutAtSec ?? 12}
+                        onChange={(e) =>
+                          setSceneGraph((prev) =>
+                            prev
+                              ? { ...prev, cutAtSec: Math.max(2, Number(e.target.value) || 12) }
+                              : prev,
+                          )
+                        }
+                        style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
 
             <div style={{ display: "flex", gap: 12 }}>
               <button

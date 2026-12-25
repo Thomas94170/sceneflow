@@ -1,9 +1,14 @@
 import {
+  concatModalVideos,
   createDefaultProviderRouter,
   type ProviderRouter,
   type ProviderTier,
 } from "@sceneflow/provider-router";
-import type { SceneGraph, SceneSegment } from "@sceneflow/timeline-schema";
+import {
+  resolveSegmentDurationMs,
+  type SceneGraph,
+  type SceneSegment,
+} from "@sceneflow/timeline-schema";
 
 type WordTimestamp = SceneSegment["words"][number];
 
@@ -40,6 +45,7 @@ export interface RunSegmentedRenderResult {
   avatarCallsMade: number;
   lipSyncSkippedCount: number;
   pipMedallionCount: number;
+  durationWarnings: string[];
   updatedSceneGraph: SceneGraph;
   checkpoint: RenderJobCheckpoint;
 }
@@ -83,6 +89,8 @@ export async function runSegmentedRenderJob(
   let avatarCallsMade = 0;
   let lipSyncSkippedCount = 0;
   let pipMedallionCount = 0;
+  let runningStartMs = 0;
+  const durationWarnings: string[] = [];
   const updatedSegments: SceneSegment[] = [];
 
   for (const segment of input.sceneGraph.segments) {
@@ -90,6 +98,7 @@ export async function runSegmentedRenderJob(
     if (cached) {
       // Resume from checkpoint: skip already-completed external TTS/GPU calls
       updatedSegments.push(cached.segment);
+      runningStartMs = Math.max(runningStartMs, cached.segment.endMs);
       lipSyncSkippedCount += cached.lipSyncSkippedCount;
       pipMedallionCount += cached.pipMedallionCount;
       continue;
@@ -114,6 +123,24 @@ export async function runSegmentedRenderJob(
 
     if (voice.audioUrl) checkpoint.generatedUrls.push(voice.audioUrl);
 
+    const resolved = resolveSegmentDurationMs({
+      role: segment.role,
+      startMs: runningStartMs,
+      currentDurationMs: Math.max(1000, segment.endMs - segment.startMs),
+      speechDurationMs: voice.durationMs,
+      durationMode: input.sceneGraph.durationMode,
+      introDurationSec: input.sceneGraph.introDurationSec,
+      targetDurationSec: input.sceneGraph.targetDurationSec,
+      endBehavior: input.sceneGraph.endBehavior,
+      cutAtSec: input.sceneGraph.cutAtSec,
+    });
+    if (resolved.warning) {
+      durationWarnings.push(resolved.warning);
+    }
+    const segStartMs = runningStartMs;
+    const segEndMs = segStartMs + resolved.durationMs;
+    runningStartMs = segEndMs;
+
     let segAvatarCalls = 0;
     let segSkipped = 0;
     let segPip = 0;
@@ -130,6 +157,7 @@ export async function runSegmentedRenderJob(
               input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
             pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
             audioUrl: voice.audioUrl,
+            targetDurationSec: resolved.durationMs / 1000,
           }),
         retryOpts,
       );
@@ -143,13 +171,16 @@ export async function runSegmentedRenderJob(
       }
     }
 
+    const speechEndMs = Math.min(segEndMs, segStartMs + Math.max(500, voice.durationMs));
     const words =
       segment.words.length > 0
         ? segment.words
-        : alignWordsToTimeline(segment.scriptText, segment.startMs, segment.endMs);
+        : alignWordsToTimeline(segment.scriptText, segStartMs, speechEndMs);
 
     const updatedSeg: SceneSegment = {
       ...segment,
+      startMs: segStartMs,
+      endMs: segEndMs,
       audioUrl: voice.audioUrl || undefined,
       avatarVideoUrl,
       words,
@@ -164,12 +195,19 @@ export async function runSegmentedRenderJob(
   }
 
   const r2Key = `renders/${input.sceneGraph.projectId}-${Date.now()}.mp4`;
-  const firstRenderedSegmentVideo = updatedSegments.find(
-    (s) => s.avatarVideoUrl && !s.avatarVideoUrl.includes("sceneflow.local"),
-  )?.avatarVideoUrl;
+  const realSegmentVideos = updatedSegments
+    .map((s) => s.avatarVideoUrl)
+    .filter((u): u is string => Boolean(u && !u.includes("sceneflow.local")));
+
+  let concatenatedUrl: string | undefined;
+  if (!input.uploadToR2 && realSegmentVideos.length >= 2) {
+    const merged = await concatModalVideos(realSegmentVideos, { backoffMs: retryOpts.backoffMs });
+    concatenatedUrl = merged?.videoUrl;
+  }
+
   const renderUrl = input.uploadToR2
     ? await withBoundedRetry(() => input.uploadToR2!(r2Key), retryOpts)
-    : firstRenderedSegmentVideo ?? `https://r2.sceneflow.local/${r2Key}`;
+    : concatenatedUrl ?? realSegmentVideos[0] ?? `https://r2.sceneflow.local/${r2Key}`;
   checkpoint.generatedUrls.push(renderUrl);
 
   return {
@@ -179,6 +217,7 @@ export async function runSegmentedRenderJob(
     avatarCallsMade,
     lipSyncSkippedCount,
     pipMedallionCount,
+    durationWarnings,
     updatedSceneGraph: {
       ...input.sceneGraph,
       segments: updatedSegments,

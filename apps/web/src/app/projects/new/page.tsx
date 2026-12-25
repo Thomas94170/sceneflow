@@ -47,6 +47,13 @@ export default function NewProjectPage() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [language, setLanguage] = useState("en");
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9" | "4:5">("9:16");
+  const [durationMode, setDurationMode] = useState<"auto" | "manual">("auto");
+  const [introDurationSec, setIntroDurationSec] = useState<number>(3);
+  const [targetDurationSec, setTargetDurationSec] = useState<number>(15);
+  const [endBehavior, setEndBehavior] = useState<"stop_on_speech_end" | "hold_until_target" | "cut_at_sec">(
+    "stop_on_speech_end",
+  );
+  const [cutAtSec, setCutAtSec] = useState<number>(12);
   const [backgroundVideoUrl, setBackgroundVideoUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +115,11 @@ export default function NewProjectPage() {
           characterId: characterId || "default-character",
           language,
           aspectRatio,
+          durationMode,
+          introDurationSec: durationMode === "manual" ? introDurationSec : undefined,
+          targetDurationSec: durationMode === "manual" ? targetDurationSec : undefined,
+          endBehavior: durationMode === "manual" ? endBehavior : "stop_on_speech_end",
+          cutAtSec: durationMode === "manual" && endBehavior === "cut_at_sec" ? cutAtSec : undefined,
           backgroundVideoUrl: backgroundVideoUrl || undefined,
         }),
       });
@@ -232,6 +244,85 @@ export default function NewProjectPage() {
               <option value="16:9">16:9 Landscape (YouTube)</option>
               <option value="4:5">4:5 Carousel</option>
             </select>
+          </div>
+
+          <div
+            style={{
+              background: "#18181b",
+              border: "1px solid #27272a",
+              borderRadius: 10,
+              padding: 12,
+              display: "grid",
+              gap: 10,
+            }}
+          >
+            <label style={{ fontSize: 12, color: "#d4d4d8", display: "grid", gap: 4 }}>
+              Video Duration Mode
+              <select
+                value={durationMode}
+                onChange={(e) => setDurationMode(e.target.value as "auto" | "manual")}
+                style={{ padding: 8, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+              >
+                <option value="auto">Auto — End when avatar finishes speaking (Recommended)</option>
+                <option value="manual">Custom Duration — Set Intro &amp; Target Length</option>
+              </select>
+            </label>
+
+            {durationMode === "manual" && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                  Intro Duration (sec)
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={introDurationSec}
+                    onChange={(e) => setIntroDurationSec(Math.max(1, Number(e.target.value) || 3))}
+                    style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                  />
+                </label>
+                <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                  Target Total Duration (sec)
+                  <input
+                    type="number"
+                    min={3}
+                    max={180}
+                    value={targetDurationSec}
+                    onChange={(e) => setTargetDurationSec(Math.max(3, Number(e.target.value) || 15))}
+                    style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                  />
+                </label>
+                <label style={{ fontSize: 11, color: "#a1a1aa", gridColumn: endBehavior === "cut_at_sec" ? "span 1" : "span 2" }}>
+                  If speech finishes early
+                  <select
+                    value={endBehavior}
+                    onChange={(e) =>
+                      setEndBehavior(
+                        e.target.value as "stop_on_speech_end" | "hold_until_target" | "cut_at_sec",
+                      )
+                    }
+                    style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                  >
+                    <option value="stop_on_speech_end">Cut right when avatar stops speaking</option>
+                    <option value="hold_until_target">Hold visual until target duration</option>
+                    <option value="cut_at_sec">Cut at exact second</option>
+                  </select>
+                </label>
+                {endBehavior === "cut_at_sec" && (
+                  <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                    Cut at (sec)
+                    <input
+                      type="number"
+                      min={2}
+                      max={180}
+                      value={cutAtSec}
+                      onChange={(e) => setCutAtSec(Math.max(2, Number(e.target.value) || 12))}
+                      style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#09090b", color: "#fafafa" }}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
           </div>
 
           {selected && (

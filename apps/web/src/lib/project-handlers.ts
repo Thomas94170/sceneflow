@@ -122,6 +122,11 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       language?: LanguageCode;
       aspectRatio?: AspectRatio;
       backgroundVideoUrl?: string;
+      durationMode?: "auto" | "manual";
+      targetDurationSec?: number;
+      introDurationSec?: number;
+      endBehavior?: "stop_on_speech_end" | "hold_until_target" | "cut_at_sec";
+      cutAtSec?: number;
       sceneGraph?: unknown;
     };
 
@@ -222,7 +227,14 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         brandTone,
         activeRules,
       });
-      compiledSceneGraph = compiled.sceneGraph;
+      compiledSceneGraph = {
+        ...compiled.sceneGraph,
+        durationMode: body.durationMode ?? "auto",
+        targetDurationSec: body.targetDurationSec,
+        introDurationSec: body.introDurationSec,
+        endBehavior: body.endBehavior ?? "stop_on_speech_end",
+        cutAtSec: body.cutAtSec,
+      };
       if (trimmedBgVideoUrl) {
         compiledSceneGraph = {
           ...compiledSceneGraph,
@@ -497,6 +509,7 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
       avatarCallsMade: renderResult.avatarCallsMade,
       lipSyncSkippedCount: renderResult.lipSyncSkippedCount,
       creditBalance: debitedWorkspace.creditBalance,
+      durationWarnings: renderResult.durationWarnings,
       sceneGraph: renderResult.updatedSceneGraph,
     };
 
