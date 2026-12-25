@@ -737,108 +737,129 @@ export default function LibraryCharactersPage() {
         )}
       </form>
 
-      <div style={{ display: "grid", gap: 12 }}>
-        {characters.map((c) => (
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
+          gap: 16,
+          maxWidth: 1080,
+        }}
+      >
+        {characters.length === 0 && (
           <div
-            key={c.id}
             style={{
-              background: "#111115",
-              border: "1px solid #27272a",
-              borderRadius: 10,
-              padding: 16,
-              display: "flex",
-              alignItems: "center",
-              gap: 16,
+              gridColumn: "1 / -1",
+              padding: 32,
+              borderRadius: 14,
+              border: "1px dashed #27272a",
+              textAlign: "center",
+              color: "#71717a",
+              fontSize: 13,
             }}
           >
-            {c.avatarType === "video_twin" && c.referenceVideoUrl ? (
-              <video
-                src={c.referenceVideoUrl}
-                autoPlay
-                loop
-                muted
-                playsInline
-                style={{
-                  width: 64,
-                  height: 64,
-                  borderRadius: 10,
-                  objectFit: "cover",
-                  border: "1.5px solid #818cf8",
-                  background: "#18181b",
-                  flexShrink: 0,
-                }}
-              />
-            ) : (
-              <img
-                src={c.baseImageUrl}
-                alt={c.name}
-                style={{
-                  width: 64,
-                  height: 64,
-                  borderRadius: 10,
-                  objectFit: "cover",
-                  border: "1px solid #3f3f46",
-                  background: "#18181b",
-                  flexShrink: 0,
-                }}
-              />
-            )}
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontWeight: 700 }}>{c.name}</span>
-                {c.avatarType === "video_twin" && (
-                  <span
-                    style={{
-                      fontSize: 11,
-                      padding: "2px 8px",
-                      borderRadius: 999,
-                      background: "#312e81",
-                      color: "#c7d2fe",
-                      fontWeight: 600,
-                    }}
-                  >
-                    🎬 Animated Video Twin
-                  </span>
-                )}
-                {c.consentStatus === "verified" && (
-                  <span
-                    style={{
-                      fontSize: 11,
-                      padding: "2px 8px",
-                      borderRadius: 999,
-                      background: "#064e3b",
-                      color: "#34d399",
-                      fontWeight: 600,
-                    }}
-                  >
-                    ✓ Consent Verified
-                  </span>
-                )}
-              </div>
-              <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 4 }}>
-                {c.avatarType === "video_twin"
-                  ? `Video Twin · Voice Cloned (${c.voiceProviderConfig.language ?? "fr"})`
-                  : `PuLID: ${c.pulidEmbeddingRef} · Voice: ${c.voiceProviderConfig.providerId} (${c.voiceProviderConfig.language})`}
-              </div>
-            </div>
-            <Link
-              href="/projects/new"
+            No avatars yet in your Library. Create your first avatar above.
+          </div>
+        )}
+        {characters.map((c) => {
+          const langLabel = (c.voiceProviderConfig?.language ?? "en").toUpperCase();
+          const subtitle =
+            c.avatarType === "video_twin"
+              ? `${langLabel} Video Twin · Cloned voice`
+              : `${langLabel} Presenter · Custom likeness`;
+          return (
+            <article
+              key={c.id}
               style={{
-                fontSize: 12,
-                padding: "8px 12px",
-                borderRadius: 8,
-                background: "#1e1b4b",
-                border: "1px solid #6366f1",
-                color: "#c7d2fe",
-                textDecoration: "none",
-                fontWeight: 600,
-                flexShrink: 0,
+                borderRadius: 16,
+                border: "1px solid #27272a",
+                background: "#111115",
+                overflow: "hidden",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "space-between",
               }}
             >
-              Use in Video →
-            </Link>
-          </div>
-        ))}
+              <div style={{ position: "relative", aspectRatio: "9 / 12", background: "#18181b" }}>
+                {c.avatarType === "video_twin" && c.referenceVideoUrl ? (
+                  <video
+                    src={c.referenceVideoUrl}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      display: "block",
+                    }}
+                  />
+                ) : (
+                  <img
+                    src={c.baseImageUrl}
+                    alt={c.name}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      display: "block",
+                    }}
+                  />
+                )}
+                {c.consentStatus !== "verified" && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      top: 10,
+                      left: 10,
+                      fontSize: 10,
+                      padding: "3px 8px",
+                      borderRadius: 999,
+                      background: "rgba(120, 53, 15, 0.9)",
+                      color: "#fde68a",
+                      fontWeight: 700,
+                    }}
+                  >
+                    Pending verification
+                  </span>
+                )}
+              </div>
+
+              <div style={{ padding: 14, display: "grid", gap: 10 }}>
+                <div style={{ display: "grid", gap: 3 }}>
+                  <strong style={{ fontSize: 15, color: "#fafafa" }}>{c.name}</strong>
+                  <span
+                    style={{
+                      fontSize: 12,
+                      color: "#a1a1aa",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {subtitle}
+                  </span>
+                </div>
+
+                <Link
+                  href="/dashboard"
+                  style={{
+                    textAlign: "center",
+                    fontSize: 12,
+                    padding: "8px 12px",
+                    borderRadius: 999,
+                    background: "#fafafa",
+                    color: "#09090b",
+                    textDecoration: "none",
+                    fontWeight: 700,
+                  }}
+                >
+                  Use in Video →
+                </Link>
+              </div>
+            </article>
+          );
+        })}
       </div>
     </div>
   );

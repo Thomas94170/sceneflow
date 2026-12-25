@@ -244,11 +244,14 @@ function LibraryTemplatesContent() {
             <Link href="/sessions" style={pillStyle}>
               Projects
             </Link>
-            <Link href="/library/characters" style={pillStyle}>
+            <Link href="/library/avatars" style={pillStyle}>
               Avatars
             </Link>
             <Link href="/library/voices" style={pillStyle}>
               Voices
+            </Link>
+            <Link href="/library/files" style={pillStyle}>
+              My Files
             </Link>
             <Link href="/library/brand" style={pillStyle}>
               Brand Kit
