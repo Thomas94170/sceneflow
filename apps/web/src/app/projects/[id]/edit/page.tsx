@@ -816,7 +816,7 @@ export default function ProjectStudioEditPage({
               {activeSegment?.audioUrl && !activeSegment.audioUrl.includes("sceneflow.local") && (
                 <audio ref={audioRef} src={activeSegment.audioUrl} preload="auto" />
               )}
-              {activeSegment?.brollMediaUrl ? (
+              {activeSegment?.brollMediaUrl && (
                 <video
                   ref={videoRef}
                   src={activeSegment.brollMediaUrl}
@@ -835,30 +835,11 @@ export default function ProjectStudioEditPage({
                     pointerEvents: "none",
                   }}
                 />
-              ) : (
-                !activeSegment?.skipLipSyncOnFullBroll &&
-                avatarImageUrl && (
-                  <img
-                    src={avatarImageUrl}
-                    alt="Avatar background"
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      width: "100%",
-                      height: "100%",
-                      objectFit: "cover",
-                      opacity: 0.9,
-                      zIndex: 1,
-                      pointerEvents: "none",
-                    }}
-                  />
-                )
               )}
 
               {activeSegment &&
                 !activeSegment.skipLipSyncOnFullBroll &&
                 activeSegment.avatarOverlay?.enabled !== false &&
-                (activeSegment.brollMediaUrl || !avatarImageUrl) &&
                 (() => {
                   const pos = activeSegment.avatarOverlay?.position ?? "bottom-right";
                   const sizeKey = activeSegment.avatarOverlay?.size ?? "M";
@@ -966,7 +947,7 @@ export default function ProjectStudioEditPage({
                   ))}
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ position: "relative", zIndex: 3, display: "flex", alignItems: "center", gap: 10 }}>
                 <button
                   type="button"
                   onClick={() => setPlaying((p) => !p)}
