@@ -75,7 +75,7 @@ export default function LandingPage() {
               textDecoration: "none",
             }}
           >
-            Start Free Trial
+            Get Started
           </Link>
         </div>
       </header>
@@ -132,7 +132,7 @@ export default function LandingPage() {
               textDecoration: "none",
             }}
           >
-            Start Free Trial
+            Get Started
           </Link>
           <a
             href="#demo"

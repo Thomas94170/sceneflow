@@ -3,11 +3,16 @@ import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import {
   applyStripeSubscriptionCreditsIdempotent,
+  completePaidSignupAtomic,
+  eq,
   getWorkspaceById,
   isWorkspaceMember,
   listCreditLedgerByWorkspace,
+  schema,
   type DrizzleDb,
+  type PlaybookType,
 } from "@sceneflow/db";
+import { hashPassword } from "./auth-service";
 import { runWithBoundedRetries } from "./analytics-service";
 import { getRuntimeDb } from "./db-runtime";
 import { getEmailProvider, sendEmailBestEffort, type EmailProvider } from "./email";
@@ -45,6 +50,17 @@ interface BillingDeps {
     workspaceId: string;
     plan: BillingPlanId;
   }) => Promise<{ sessionId: string; checkoutUrl: string }>;
+  createRegisterCheckoutSession?: (input: {
+    email: string;
+    plan: BillingPlanId;
+    metadata: Record<string, string>;
+    origin: string;
+  }) => Promise<{ sessionId: string; checkoutUrl: string }>;
+  retrieveCheckoutSession?: (sessionId: string) => Promise<{
+    id: string;
+    paymentStatus: string;
+    metadata: Record<string, string>;
+  }>;
 }
 
 export function computeStripeTestSignature(
@@ -252,9 +268,65 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
       event = JSON.parse(rawBody) as typeof event;
     }
 
-    const obj = event.data?.object;
-    const workspaceId = obj?.workspaceId ?? obj?.metadata?.workspaceId;
-    if (!event.id || !event.type || !obj || !workspaceId) {
+    const obj = event.data?.object as
+      | {
+          id?: string;
+          payment_status?: string;
+          workspaceId?: string;
+          plan?: BillingPlanId;
+          credits?: number;
+          customerEmail?: string;
+          customer_details?: { email?: string | null };
+          metadata?: Record<string, string>;
+        }
+      | undefined;
+
+    if (!event.id || !event.type || !obj) {
+      return NextResponse.json({ error: "Invalid Stripe event payload" }, { status: 400 });
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+
+    if (obj.metadata?.flow === "paid_signup") {
+      if (obj.payment_status && obj.payment_status !== "paid") {
+        return NextResponse.json({ error: "Payment not completed" }, { status: 402 });
+      }
+      const plan = (obj.metadata.plan as BillingPlanId) ?? "starter";
+      const creditsToAdd = Number(obj.metadata.credits) || PLAN_CREDITS[plan];
+      const email = obj.metadata.email ?? obj.customer_details?.email ?? "";
+      const passwordHash = obj.metadata.passwordHash ?? "";
+      if (!email || !passwordHash) {
+        return NextResponse.json({ error: "Missing signup metadata in Stripe session" }, { status: 400 });
+      }
+      const signupRes = await completePaidSignupAtomic(db, {
+        stripeEventId: event.id,
+        email,
+        passwordHash,
+        planTier: plan,
+        creditsToAdd,
+        workspaceName: obj.metadata.workspaceName || `${email.split("@")[0]}'s Studio`,
+        playbookType: (obj.metadata.playbookType as PlaybookType) || "creator",
+      });
+      if (!signupRes.deduplicated) {
+        const emailProvider = deps.emailProvider ?? getEmailProvider();
+        await sendEmailBestEffort(emailProvider, {
+          to: email,
+          subject: "Welcome to SceneFlow — Subscription Confirmed",
+          html: `<p>Your <strong>${plan}</strong> plan is active with <strong>${creditsToAdd} credits</strong>.</p>`,
+        });
+      }
+      return NextResponse.json(
+        {
+          received: true,
+          deduplicated: signupRes.deduplicated,
+          creditBalance: signupRes.workspace?.creditBalance ?? creditsToAdd,
+        },
+        { status: 200 },
+      );
+    }
+
+    const workspaceId = obj.workspaceId ?? obj.metadata?.workspaceId;
+    if (!workspaceId) {
       return NextResponse.json({ error: "Invalid Stripe event payload" }, { status: 400 });
     }
 
@@ -262,7 +334,7 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
       return NextResponse.json({ error: "Invalid workspaceId in Stripe event" }, { status: 400 });
     }
 
-    const plan = obj.plan ?? obj.metadata?.plan ?? "starter";
+    const plan = (obj.plan ?? obj.metadata?.plan ?? "starter") as BillingPlanId;
     const metaCredits = obj.metadata?.credits ? Number(obj.metadata.credits) : undefined;
     const creditsToAdd =
       typeof obj.credits === "number" && obj.credits > 0
@@ -271,7 +343,6 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
           ? metaCredits
           : PLAN_CREDITS[plan];
 
-    const db = deps.db ?? (await getRuntimeDb());
     const result = await applyStripeSubscriptionCreditsIdempotent(db, {
       workspaceId,
       creditsToAdd,
@@ -307,6 +378,194 @@ export async function handleStripeWebhook(req: Request, deps: BillingDeps = {}) 
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Stripe webhook processing failed" },
       { status: 400 },
+    );
+  }
+}
+
+export async function handleRegisterCheckout(req: Request, deps: BillingDeps = {}) {
+  try {
+    const body = (await req.json()) as {
+      email?: string;
+      password?: string;
+      plan?: BillingPlanId;
+      workspaceName?: string;
+      playbookType?: PlaybookType;
+    };
+
+    const email = body.email?.trim().toLowerCase() ?? "";
+    const password = body.password ?? "";
+    const plan = body.plan ?? "starter";
+
+    if (!email.includes("@") || password.length < 8) {
+      return NextResponse.json(
+        { error: "Valid email and password (min 8 chars) are required" },
+        { status: 400 },
+      );
+    }
+    if (plan !== "starter" && plan !== "growth" && plan !== "agency") {
+      return NextResponse.json({ error: "Invalid billing plan" }, { status: 400 });
+    }
+
+    const rl = checkRateLimit(`register-checkout:${email}`, 10, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Too many signup checkout requests" }, { status: 429 });
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const [existing] = await db
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(eq(schema.users.email, email))
+      .limit(1);
+
+    if (existing) {
+      return NextResponse.json({ error: "An account with this email already exists" }, { status: 409 });
+    }
+
+    const passwordHash = hashPassword(password);
+    const workspaceName = body.workspaceName?.trim() || `${email.split("@")[0]}'s Studio`;
+    const playbookType: PlaybookType = body.playbookType ?? "creator";
+    const metadata: Record<string, string> = {
+      flow: "paid_signup",
+      email,
+      passwordHash,
+      plan,
+      credits: String(PLAN_CREDITS[plan]),
+      workspaceName,
+      playbookType,
+    };
+
+    const origin = new URL(req.url).origin;
+
+    if (deps.createRegisterCheckoutSession) {
+      const session = await deps.createRegisterCheckoutSession({ email, plan, metadata, origin });
+      return NextResponse.json(session, { status: 201 });
+    }
+
+    const stripe = getStripeClient();
+    if (!stripe) {
+      return NextResponse.json({ error: "Stripe is not configured" }, { status: 503 });
+    }
+
+    const priceMap: Record<BillingPlanId, string | undefined> = {
+      starter: process.env.STRIPE_PRICE_ID_STARTER,
+      growth: process.env.STRIPE_PRICE_ID_GROWTH,
+      agency: process.env.STRIPE_PRICE_ID_AGENCY,
+    };
+    const configuredPriceId = priceMap[plan];
+    const lineItem: Stripe.Checkout.SessionCreateParams.LineItem = configuredPriceId
+      ? { price: configuredPriceId, quantity: 1 }
+      : {
+          price_data: {
+            currency: "usd",
+            product_data: { name: `SceneFlow ${plan.toUpperCase()} (${PLAN_CREDITS[plan]} credits/mo)` },
+            unit_amount: PLAN_UNIT_AMOUNT_CENTS[plan],
+            recurring: { interval: "month" },
+          },
+          quantity: 1,
+        };
+
+    const session = await runWithBoundedRetries(
+      () =>
+        stripe.checkout.sessions.create({
+          mode: "subscription",
+          customer_email: email,
+          line_items: [lineItem],
+          success_url: `${origin}/signup/success?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${origin}/signup?canceled=1`,
+          metadata,
+        }),
+      3,
+    );
+
+    return NextResponse.json(
+      { sessionId: session.id, checkoutUrl: session.url ?? `${origin}/signup?canceled=1` },
+      { status: 201 },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to start Stripe registration checkout" },
+      { status: 502 },
+    );
+  }
+}
+
+export async function handleRegisterConfirm(req: Request, deps: BillingDeps = {}) {
+  try {
+    const body = (await req.json()) as { sessionId?: string };
+    const sessionId = body.sessionId?.trim();
+    if (!sessionId) {
+      return NextResponse.json({ error: "sessionId is required" }, { status: 400 });
+    }
+
+    let retrieved: { id: string; paymentStatus: string; metadata: Record<string, string> };
+    if (deps.retrieveCheckoutSession) {
+      retrieved = await deps.retrieveCheckoutSession(sessionId);
+    } else {
+      const stripe = getStripeClient();
+      if (!stripe) {
+        return NextResponse.json({ error: "Stripe is not configured" }, { status: 503 });
+      }
+      const s = await stripe.checkout.sessions.retrieve(sessionId);
+      retrieved = {
+        id: s.id,
+        paymentStatus: s.payment_status,
+        metadata: (s.metadata ?? {}) as Record<string, string>,
+      };
+    }
+
+    if (retrieved.paymentStatus !== "paid") {
+      return NextResponse.json(
+        { error: "Payment was not completed. Account was not created." },
+        { status: 402 },
+      );
+    }
+
+    const meta = retrieved.metadata;
+    const email = meta.email ?? "";
+    const passwordHash = meta.passwordHash ?? "";
+    const plan = (meta.plan as BillingPlanId) ?? "starter";
+    const creditsToAdd = Number(meta.credits) || PLAN_CREDITS[plan];
+
+    if (!email || !passwordHash) {
+      return NextResponse.json({ error: "Invalid signup metadata on Stripe session" }, { status: 400 });
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const result = await completePaidSignupAtomic(db, {
+      stripeEventId: `session:${retrieved.id}`,
+      email,
+      passwordHash,
+      planTier: plan,
+      creditsToAdd,
+      workspaceName: meta.workspaceName || `${email.split("@")[0]}'s Studio`,
+      playbookType: (meta.playbookType as PlaybookType) || "creator",
+    });
+
+    if (!result.deduplicated) {
+      const emailProvider = deps.emailProvider ?? getEmailProvider();
+      await sendEmailBestEffort(emailProvider, {
+        to: email,
+        subject: "Welcome to SceneFlow — Subscription Confirmed",
+        html: `<p>Your <strong>${plan}</strong> plan is active with <strong>${creditsToAdd} credits</strong>.</p>`,
+      });
+    }
+
+    return NextResponse.json(
+      {
+        userId: result.user.id,
+        email: result.user.email,
+        workspaceId: result.workspace?.id ?? "",
+        planTier: result.workspace?.planTier ?? plan,
+        creditBalance: result.workspace?.creditBalance ?? creditsToAdd,
+        deduplicated: result.deduplicated,
+      },
+      { status: 200 },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to confirm paid registration" },
+      { status: 500 },
     );
   }
 }

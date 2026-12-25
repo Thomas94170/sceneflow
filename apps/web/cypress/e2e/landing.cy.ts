@@ -17,17 +17,13 @@ describe("SceneFlow Landing, Multilingual Medallion, Signup & Onboarding E2E", (
     cy.get('[data-testid="billing-annual-toggle"]').click();
     cy.get('[data-testid="price-starter"]').should("contain", "$39");
 
-    // Ticket 02: Signup -> Onboarding -> Dashboard
-    cy.contains("Start Free Trial").first().click();
+    // Ticket 19: Paid Signup -> Stripe Checkout (no free trial)
+    cy.contains("Get Started").first().click();
     cy.url().should("include", "/signup");
+    cy.get('[data-testid="signup-plan-starter"]').click();
     cy.get('input[name="email"]').type(uniqueEmail);
     cy.get('input[name="password"]').type("SuperSecure123");
-    cy.contains("Create Account").click();
-
-    cy.url().should("include", "/onboarding");
-    cy.get('input[name="workspaceName"]').clear().type("E2E Newsroom");
-    cy.contains("Newsroom & Media").click();
-    cy.contains("Launch Studio").click();
+    cy.contains("Continue to Stripe").should("be.visible");
 
     cy.url().should("include", "/dashboard");
     cy.contains("SceneFlow Studio").should("be.visible");
