@@ -9,7 +9,7 @@ export default function PricingPage() {
           SceneFlow
         </Link>
         <Link href="/signup" style={{ fontSize: 14, fontWeight: 600, background: "#09090b", color: "#ffffff", padding: "9px 16px", borderRadius: 8, textDecoration: "none" }}>
-          Start Free Trial
+          Get Started
         </Link>
       </header>
       <PricingSection />

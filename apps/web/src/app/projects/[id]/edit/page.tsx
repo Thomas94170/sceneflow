@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { use, useEffect, useMemo, useRef, useState } from "react";
+import { StudioAssetsPanel, type SessionAssetItem } from "@/components/StudioAssetsPanel";
 import { VideoUploadInput } from "@/components/VideoUploadInput";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 import type {
@@ -74,6 +75,19 @@ export default function ProjectStudioEditPage({
   const [newSourceUrl, setNewSourceUrl] = useState("");
   const [newSourceStartSec, setNewSourceStartSec] = useState(2);
   const [newSourceEndSec, setNewSourceEndSec] = useState(7);
+  const [centerMode, setCenterMode] = useState<"preview" | "editor">("preview");
+  const [selectedAsset, setSelectedAsset] = useState<SessionAssetItem | null>(null);
+  const [voiceLoading, setVoiceLoading] = useState(false);
+  const [voicePreview, setVoicePreview] = useState<{
+    audioUrl: string;
+    totalDurationMs: number;
+    wordCount: number;
+    approved: boolean;
+  } | null>(null);
+  const [directorPrompt, setDirectorPrompt] = useState("");
+  const [directorLoading, setDirectorLoading] = useState(false);
+  const [taskLog, setTaskLog] = useState<string[]>([]);
+  const [showTasks, setShowTasks] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [factChecking, setFactChecking] = useState(false);
@@ -152,7 +166,8 @@ export default function ProjectStudioEditPage({
   function addBrollTrackClip(input: {
     url: string;
     title: string;
-    source: "upload" | "pexels" | "pixabay";
+    source: "upload" | "pexels" | "pixabay" | "unsplash";
+    mediaType?: "video" | "image";
     durationSec?: number;
   }) {
     setSceneGraph((prev) => {
@@ -160,11 +175,16 @@ export default function ProjectStudioEditPage({
       const existing = prev.brollTracks ?? [];
       const lastEndMs = existing.length > 0 ? Math.max(...existing.map((c) => c.endMs)) : 3000;
       const clipDurationMs = Math.min(8000, Math.max(3000, (input.durationSec ?? 5) * 1000));
+      const isImage =
+        input.mediaType === "image" ||
+        input.source === "unsplash" ||
+        /\.(png|jpe?g|webp)(\?|$)/i.test(input.url);
       const nextClip: BrollTrackClip = {
         id: `broll-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         url: input.url,
         title: input.title,
         source: input.source,
+        mediaType: isImage ? "image" : "video",
         startMs: lastEndMs,
         endMs: lastEndMs + clipDurationMs,
         fit: "cover",
@@ -174,6 +194,85 @@ export default function ProjectStudioEditPage({
       };
       return { ...prev, brollTracks: [...existing, nextClip] };
     });
+  }
+
+  async function onGenerateVoicePreview() {
+    if (!selected || !sceneGraph || voiceLoading) return;
+    setVoiceLoading(true);
+    setStatus(null);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/voice-preview`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: selected.workspaceId,
+          userId: selected.userId,
+          sceneGraph,
+        }),
+      });
+      const data = (await res.json()) as {
+        audioTracks?: Array<{ audioUrl: string }>;
+        totalDurationMs?: number;
+        wordCount?: number;
+        sceneGraph?: SceneGraph;
+        error?: string;
+      };
+      if (!res.ok || !data.audioTracks?.length) {
+        setStatus({ type: "error", text: data.error ?? "Voice preview failed" });
+        return;
+      }
+      if (data.sceneGraph) setSceneGraph(data.sceneGraph);
+      setVoicePreview({
+        audioUrl: data.audioTracks[0].audioUrl,
+        totalDurationMs: data.totalDurationMs ?? 0,
+        wordCount: data.wordCount ?? 0,
+        approved: false,
+      });
+      setTaskLog((prev) => [
+        `Voice aligned: ${data.wordCount ?? 0} words · ${((data.totalDurationMs ?? 0) / 1000).toFixed(1)}s`,
+        ...prev,
+      ]);
+    } catch {
+      setStatus({ type: "error", text: "Network error during voice preview." });
+    } finally {
+      setVoiceLoading(false);
+    }
+  }
+
+  async function onRunDirectorPrompt() {
+    if (!selected || !sceneGraph || !directorPrompt.trim() || directorLoading) return;
+    setDirectorLoading(true);
+    setStatus(null);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/director-chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: selected.workspaceId,
+          userId: selected.userId,
+          prompt: directorPrompt.trim(),
+          sceneGraph,
+        }),
+      });
+      const data = (await res.json()) as {
+        summary?: string;
+        tasks?: string[];
+        sceneGraph?: SceneGraph;
+        error?: string;
+      };
+      if (!res.ok || !data.sceneGraph) {
+        setStatus({ type: "error", text: data.error ?? "Director update failed" });
+        return;
+      }
+      setSceneGraph(data.sceneGraph);
+      setTaskLog((prev) => [...(data.tasks ?? []), ...prev]);
+      setDirectorPrompt("");
+      setStatus({ type: "ok", text: data.summary ?? "Director applied your edit." });
+    } catch {
+      setStatus({ type: "error", text: "Network error calling Director." });
+    } finally {
+      setDirectorLoading(false);
+    }
   }
 
   function updateBrollClip(clipId: string, patch: Partial<BrollTrackClip>) {
@@ -718,8 +817,140 @@ export default function ProjectStudioEditPage({
       )}
 
       {sceneGraph && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 24, maxWidth: 1120 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(320px, 1.15fr) minmax(350px, 420px) minmax(260px, 320px)", gap: 20, maxWidth: 1380 }}>
           <section style={{ display: "grid", gap: 14, alignContent: "start" }}>
+            <div
+              data-testid="director-brief-summary"
+              style={{
+                background: "#111115",
+                border: "1px solid #27272a",
+                borderRadius: 12,
+                padding: 14,
+                display: "grid",
+                gap: 10,
+              }}
+            >
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, fontSize: 11 }}>
+                <div style={{ padding: 8, borderRadius: 8, background: "#18181b", border: "1px solid #27272a" }}>
+                  <div style={{ color: "#71717a" }}>Character</div>
+                  <div style={{ fontWeight: 600, marginTop: 2 }}>{characters[0]?.name ?? "Avatar"}</div>
+                </div>
+                <div style={{ padding: 8, borderRadius: 8, background: "#18181b", border: "1px solid #27272a" }}>
+                  <div style={{ color: "#71717a" }}>Language</div>
+                  <div style={{ fontWeight: 600, marginTop: 2 }}>{sceneGraph.language.toUpperCase()}</div>
+                </div>
+                <div style={{ padding: 8, borderRadius: 8, background: "#18181b", border: "1px solid #27272a" }}>
+                  <div style={{ color: "#71717a" }}>Format</div>
+                  <div style={{ fontWeight: 600, marginTop: 2 }}>{sceneGraph.aspectRatio}</div>
+                </div>
+                <div style={{ padding: 8, borderRadius: 8, background: "#18181b", border: "1px solid #27272a" }}>
+                  <div style={{ color: "#71717a" }}>Duration</div>
+                  <div style={{ fontWeight: 600, marginTop: 2 }}>{(sceneGraph.durationMode ?? "auto").toUpperCase()}</div>
+                </div>
+              </div>
+
+              {taskLog.length > 0 && (
+                <div style={{ borderTop: "1px solid #27272a", paddingTop: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowTasks((s) => !s)}
+                    style={{ fontSize: 11, color: "#a5b4fc", background: "transparent", border: "none", cursor: "pointer", padding: 0, fontWeight: 600 }}
+                  >
+                    ✓ {taskLog.length} task(s) completed {showTasks ? "▾" : "▸"}
+                  </button>
+                  {showTasks && (
+                    <ul style={{ margin: "6px 0 0", paddingLeft: 16, fontSize: 11, color: "#d4d4d8", display: "grid", gap: 3 }}>
+                      {taskLog.slice(0, 5).map((t, i) => (
+                        <li key={i}>{t}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  data-testid="listen-voice-btn"
+                  onClick={() => void onGenerateVoicePreview()}
+                  disabled={voiceLoading}
+                  style={{
+                    padding: "7px 12px",
+                    borderRadius: 8,
+                    border: "1px solid #6366f1",
+                    background: "#1e1b4b",
+                    color: "#fafafa",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: voiceLoading ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {voiceLoading ? "Synthesizing Voice..." : "1. Generate & Listen Voice"}
+                </button>
+                {voicePreview && (
+                  <button
+                    type="button"
+                    data-testid="approve-voice-btn"
+                    onClick={() => setVoicePreview((v) => (v ? { ...v, approved: true } : v))}
+                    style={{
+                      padding: "7px 12px",
+                      borderRadius: 8,
+                      border: "1px solid #10b981",
+                      background: voicePreview.approved ? "#064e3b" : "#18181b",
+                      color: "#34d399",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {voicePreview.approved ? "✓ Voice Approved" : "Approve Voice"}
+                  </button>
+                )}
+              </div>
+
+              {voicePreview && !voicePreview.audioUrl.includes("sceneflow.local") && (
+                <div style={{ padding: 8, borderRadius: 8, background: "#18181b", border: "1px solid #27272a", display: "grid", gap: 4 }}>
+                  <div style={{ fontSize: 11, color: "#a1a1aa" }}>
+                    Listen to the voice · {voicePreview.wordCount} words · {(voicePreview.totalDurationMs / 1000).toFixed(1)}s
+                  </div>
+                  <audio controls src={voicePreview.audioUrl} style={{ width: "100%", height: 32 }} />
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  data-testid="director-chat-input"
+                  placeholder="Describe the next step (e.g. Set captions to XL, shorten intro to 2.5s)..."
+                  value={directorPrompt}
+                  onChange={(e) => setDirectorPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void onRunDirectorPrompt();
+                    }
+                  }}
+                  style={{ flex: 1, padding: 8, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa", fontSize: 12 }}
+                />
+                <button
+                  type="button"
+                  data-testid="director-chat-send"
+                  disabled={directorLoading || !directorPrompt.trim()}
+                  onClick={() => void onRunDirectorPrompt()}
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    border: "none",
+                    background: directorPrompt.trim() ? "#6366f1" : "#27272a",
+                    color: "#fff",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: directorPrompt.trim() ? "pointer" : "not-allowed",
+                  }}
+                >
+                  {directorLoading ? "..." : "Apply"}
+                </button>
+              </div>
+            </div>
             {sceneGraph.segments.map((seg) => (
               <div
                 key={seg.id}
@@ -986,7 +1217,8 @@ export default function ProjectStudioEditPage({
                           addBrollTrackClip({
                             url: item.url,
                             title: item.title,
-                            source: item.source === "unsplash" ? "upload" : item.source,
+                            source: item.source,
+                            mediaType: item.source === "unsplash" ? "image" : "video",
                             durationSec: item.durationSec,
                           })
                         }
@@ -1232,6 +1464,117 @@ export default function ProjectStudioEditPage({
           </section>
 
           <aside style={{ display: "grid", gap: 16, alignContent: "start" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div style={{ display: "flex", gap: 6, background: "#111115", border: "1px solid #27272a", borderRadius: 8, padding: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCenterMode("preview");
+                    setSelectedAsset(null);
+                  }}
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: centerMode === "preview" && !selectedAsset ? "#27272a" : "transparent",
+                    color: "#fafafa",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Preview
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCenterMode("editor");
+                    setSelectedAsset(null);
+                  }}
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: centerMode === "editor" && !selectedAsset ? "#27272a" : "transparent",
+                    color: "#fafafa",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Editor
+                </button>
+              </div>
+              {latestRenderUrl && !latestRenderUrl.includes("sceneflow.local") && (
+                <a
+                  href={latestRenderUrl}
+                  download="sceneflow-render.mp4"
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: 8,
+                    border: "1px solid #3f3f46",
+                    background: "#18181b",
+                    color: "#fafafa",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    textDecoration: "none",
+                  }}
+                >
+                  ↓ Download
+                </a>
+              )}
+            </div>
+
+            {selectedAsset ? (
+              <div
+                data-testid="isolated-asset-viewer"
+                style={{
+                  background: "#111115",
+                  border: "1px solid #3f3f46",
+                  borderRadius: 16,
+                  padding: 16,
+                  display: "grid",
+                  gap: 12,
+                  textAlign: "center",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: 11, color: "#a5b4fc", fontWeight: 600 }}>
+                    {selectedAsset.kind.toUpperCase()} PREVIEW
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAsset(null)}
+                    style={{ fontSize: 11, color: "#fafafa", background: "#27272a", border: "none", borderRadius: 6, padding: "4px 8px", cursor: "pointer" }}
+                  >
+                    ← Back to Film
+                  </button>
+                </div>
+                {selectedAsset.kind === "image" && (
+                  <img
+                    src={selectedAsset.url}
+                    alt={selectedAsset.title}
+                    style={{ width: "100%", maxHeight: 420, objectFit: "contain", borderRadius: 10, background: "#000" }}
+                  />
+                )}
+                {selectedAsset.kind === "video" && (
+                  <video
+                    src={selectedAsset.url}
+                    controls
+                    playsInline
+                    style={{ width: "100%", maxHeight: 420, borderRadius: 10, background: "#000" }}
+                  />
+                )}
+                {selectedAsset.kind === "audio" && (
+                  <audio src={selectedAsset.url} controls style={{ width: "100%" }} />
+                )}
+                <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.06em", color: "#d4d4d8" }}>
+                  {selectedAsset.title.toUpperCase()}
+                </div>
+              </div>
+            ) : (
             <div
               ref={previewRef}
               onPointerMove={handlePreviewPointerMove}
@@ -1259,26 +1602,43 @@ export default function ProjectStudioEditPage({
               {activeSegment?.audioUrl && !activeSegment.audioUrl.includes("sceneflow.local") && (
                 <audio ref={audioRef} src={activeSegment.audioUrl} preload="auto" />
               )}
-              {activeBrollUrl && (
-                <video
-                  ref={videoRef}
-                  src={activeBrollUrl}
-                  preload="auto"
-                  muted
-                  loop
-                  playsInline
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    width: "100%",
-                    height: "100%",
-                    objectFit: (activeBrollClip?.fit ?? activeSegment?.backgroundFit) === "cover" ? "cover" : "contain",
-                    opacity: 0.85,
-                    zIndex: 1,
-                    pointerEvents: "none",
-                  }}
-                />
-              )}
+              {activeBrollUrl &&
+                (activeBrollClip?.mediaType === "image" ||
+                /\.(png|jpe?g|webp)(\?|$)/i.test(activeBrollUrl) ? (
+                  <img
+                    src={activeBrollUrl}
+                    alt={activeBrollClip?.title ?? "B-Roll"}
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      objectFit: (activeBrollClip?.fit ?? activeSegment?.backgroundFit) === "cover" ? "cover" : "contain",
+                      opacity: 0.9,
+                      zIndex: 1,
+                      pointerEvents: "none",
+                    }}
+                  />
+                ) : (
+                  <video
+                    ref={videoRef}
+                    src={activeBrollUrl}
+                    preload="auto"
+                    muted
+                    loop
+                    playsInline
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      objectFit: (activeBrollClip?.fit ?? activeSegment?.backgroundFit) === "cover" ? "cover" : "contain",
+                      opacity: 0.85,
+                      zIndex: 1,
+                      pointerEvents: "none",
+                    }}
+                  />
+                ))}
 
               {activeSegment &&
                 !activeSegment.skipLipSyncOnFullBroll &&
@@ -1454,6 +1814,7 @@ export default function ProjectStudioEditPage({
                 </span>
               </div>
             </div>
+            )}
 
             <div
               style={{
@@ -1746,6 +2107,34 @@ export default function ProjectStudioEditPage({
               ))}
             </div>
           </aside>
+
+          <StudioAssetsPanel
+            characterName={characters[0]?.name ?? "Avatar"}
+            characterImageUrl={avatarImageUrl}
+            language={sceneGraph.language}
+            aspectRatio={sceneGraph.aspectRatio}
+            assets={[
+              ...(avatarImageUrl
+                ? [{ id: "char-avatar", title: characters[0]?.name ?? "Avatar Portrait", url: avatarImageUrl, kind: "image" as const }]
+                : []),
+              ...(sceneGraph.brollTracks ?? []).map((b) => ({
+                id: b.id,
+                title: b.title,
+                url: b.url,
+                kind: (b.mediaType === "image" ? "image" : "video") as "image" | "video",
+              })),
+              ...sceneGraph.segments
+                .filter((s) => Boolean(s.audioUrl && !s.audioUrl.includes("sceneflow.local")))
+                .map((s) => ({
+                  id: `aud-${s.id}`,
+                  title: `${s.role.toUpperCase()} Narration`,
+                  url: s.audioUrl!,
+                  kind: "audio" as const,
+                })),
+            ]}
+            variants={variants}
+            onSelectAsset={(asset) => setSelectedAsset(asset)}
+          />
         </div>
       )}
     </div>

@@ -92,7 +92,10 @@ export async function handleListWorkspaces(req: Request, deps: { db?: DrizzleDb 
   try {
     const url = new URL(req.url);
     const query = url.searchParams.get("q") ?? undefined;
-    const userId = url.searchParams.get("userId") ?? undefined;
+    const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id") ?? undefined;
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
     const db = deps.db ?? (await getRuntimeDb());
     const workspaces = await searchWorkspaces(db, { query, userId });
     return NextResponse.json({ workspaces }, { status: 200 });

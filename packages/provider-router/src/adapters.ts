@@ -193,6 +193,7 @@ export interface ComposeVideoPayload {
   baseVideoUrl: string;
   brollTracks: Array<{
     url: string;
+    mediaType?: "video" | "image";
     startMs: number;
     endMs: number;
     fit?: "contain" | "cover";

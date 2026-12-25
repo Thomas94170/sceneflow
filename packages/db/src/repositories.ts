@@ -1271,3 +1271,104 @@ export async function applyStripeSubscriptionCreditsIdempotent(
     return { workspace: updated ?? null, deduplicated: false };
   });
 }
+
+export async function completePaidSignupAtomic(
+  db: DrizzleDb,
+  input: {
+    stripeEventId: string;
+    email: string;
+    passwordHash: string;
+    planTier: "starter" | "growth" | "agency";
+    creditsToAdd: number;
+    workspaceName: string;
+    playbookType: PlaybookType;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [existingLedger] = await tx
+      .select({ workspaceId: schema.creditLedger.workspaceId })
+      .from(schema.creditLedger)
+      .where(eq(schema.creditLedger.stripeEventId, input.stripeEventId))
+      .limit(1);
+
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const [existingUser] = await tx
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.email, normalizedEmail))
+      .limit(1);
+
+    if (existingLedger && existingUser) {
+      const [ws] = await tx
+        .select()
+        .from(schema.workspaces)
+        .where(eq(schema.workspaces.id, existingLedger.workspaceId))
+        .limit(1);
+      return {
+        user: existingUser,
+        workspace: ws ?? null,
+        deduplicated: true,
+      };
+    }
+
+    let user = existingUser;
+    if (!user) {
+      const [insertedUser] = await tx
+        .insert(schema.users)
+        .values({
+          email: normalizedEmail,
+          passwordHash: input.passwordHash,
+        })
+        .returning();
+      user = insertedUser;
+    }
+
+    const [existingMember] = await tx
+      .select({ workspaceId: schema.workspaceMembers.workspaceId })
+      .from(schema.workspaceMembers)
+      .where(eq(schema.workspaceMembers.userId, user.id))
+      .limit(1);
+
+    if (existingMember) {
+      const [ws] = await tx
+        .select()
+        .from(schema.workspaces)
+        .where(eq(schema.workspaces.id, existingMember.workspaceId))
+        .limit(1);
+      return {
+        user,
+        workspace: ws ?? null,
+        deduplicated: true,
+      };
+    }
+
+    const [workspace] = await tx
+      .insert(schema.workspaces)
+      .values({
+        name: input.workspaceName,
+        playbookType: input.playbookType,
+        planTier: input.planTier,
+        creditBalance: input.creditsToAdd,
+      })
+      .returning();
+
+    await tx.insert(schema.workspaceMembers).values({
+      workspaceId: workspace.id,
+      userId: user.id,
+      role: "admin",
+    });
+
+    await tx.insert(schema.creditLedger).values({
+      workspaceId: workspace.id,
+      delta: input.creditsToAdd,
+      reason: `paid_signup:${input.planTier}`,
+      stripeEventId: input.stripeEventId,
+    });
+
+    return {
+      user,
+      workspace,
+      deduplicated: false,
+    };
+  });
+}

@@ -2,7 +2,7 @@
 
 **Module:** Studio Editor & AI Director Copilot
 **Blocked by:** 17
-**Status:** todo
+**Status:** done
 
 **What to build:**
 Refactor `/projects/[id]/edit` into a clean **3-column Studio Workspace** inspired by modern AI video studios (without copying any third-party brand), while preserving SceneFlow's A/B Hooks, Retention Loop, Timed Citations, and Agency Review:
@@ -28,8 +28,8 @@ Refactor `/projects/[id]/edit` into a clean **3-column Studio Workspace** inspir
    - Update `remotion-preview` to render `<img />` when `activeBrollClip.mediaType === "image"`, and update Modal `POST /compose` to animate image clips with a subtle Ken Burns `zoompan` over `[startMs..endMs]`.
 
 **Acceptance criteria:**
-- [ ] `BrollTrackClipSchema` supports `mediaType: "video" | "image"` with unit tests.
-- [ ] `POST /api/projects/[id]/voice-preview` synthesizes & returns segment voice URLs + total duration/word count without running full video lip-sync; `POST /api/projects/[id]/director-chat` updates `SceneGraph` via OpenRouter (or deterministic fallback) with `403`, `429`, and bounded retries.
-- [ ] `/projects/[id]/edit` implements the 3-column layout (`Director & Brief` | `Preview / Editor` | `Library / Files / Outputs`), isolated asset preview, `Listen & Approve` voice player, and `Download` button.
-- [ ] Modal `POST /compose` animates `mediaType: "image"` B-roll clips with Ken Burns `zoompan`.
-- [ ] Jest unit & integration tests + Cypress E2E (`studio-v3.cy.ts`) pass with CI green.
+- [x] `BrollTrackClipSchema` supports `mediaType: "video" | "image"` with unit tests.
+- [x] `POST /api/projects/[id]/voice-preview` synthesizes & returns segment voice URLs + total duration/word count without running full video lip-sync; `POST /api/projects/[id]/director-chat` updates `SceneGraph` via OpenRouter (or deterministic fallback) with `403`, `429`, and bounded retries.
+- [x] `/projects/[id]/edit` implements the 3-column layout (`Director & Brief` | `Preview / Editor` | `Library / Files / Outputs`), isolated asset preview, `Listen & Approve` voice player, and `Download` button.
+- [x] Modal `POST /compose` animates `mediaType: "image"` B-roll clips with Ken Burns `zoompan`.
+- [x] Jest unit & integration tests + Cypress E2E (`studio-v3.cy.ts`) pass with CI green.

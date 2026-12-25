@@ -25,218 +25,178 @@ interface WorkspaceSelectorProps {
 
 export function WorkspaceSelector({ onSelect }: WorkspaceSelectorProps) {
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
-  const [workspaceQuery, setWorkspaceQuery] = useState("");
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
   const [sessionUserId, setSessionUserId] = useState("");
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  async function fetchWorkspaces(query = "") {
-    setLoading(true);
-    setError(null);
-    try {
-      const session = readClientSession();
-      if (session.userId) setSessionUserId(session.userId);
+  useEffect(() => {
+    let active = true;
+    async function loadOwnedWorkspaces() {
+      setLoading(true);
+      setError(null);
+      try {
+        const session = readClientSession();
+        if (!session.userId) {
+          if (!active) return;
+          setSessionUserId("");
+          setWorkspaces([]);
+          onSelect(null);
+          return;
+        }
+        setSessionUserId(session.userId);
 
-      const params = new URLSearchParams();
-      if (query.trim()) params.set("q", query.trim());
-      const res = await fetch(`/api/workspaces?${params.toString()}`);
-      const data = (await res.json()) as { workspaces?: WorkspaceOption[]; error?: string };
-      if (!res.ok) {
-        setError(data.error ?? "Impossible de charger les workspaces");
+        const params = new URLSearchParams({ userId: session.userId });
+        const res = await fetch(`/api/workspaces?${params.toString()}`);
+        const data = (await res.json()) as { workspaces?: WorkspaceOption[]; error?: string };
+        if (!res.ok) {
+          if (!active) return;
+          setError(data.error ?? "Unable to load studio workspace");
+          setWorkspaces([]);
+          onSelect(null);
+          return;
+        }
+        const list = data.workspaces ?? [];
+        if (!active) return;
+        setWorkspaces(list);
+
+        const preferred =
+          (session.workspaceId && list.find((w) => w.id === session.workspaceId)) || list[0] || null;
+        if (preferred) {
+          setSelectedWorkspaceId(preferred.id);
+          saveClientSession({
+            workspaceId: preferred.id,
+            workspaceName: preferred.name,
+            userId: session.userId,
+          });
+          onSelect({
+            workspaceId: preferred.id,
+            workspaceName: preferred.name,
+            userId: session.userId,
+            planTier: preferred.planTier,
+          });
+        } else {
+          setSelectedWorkspaceId("");
+          onSelect(null);
+        }
+      } catch {
+        if (!active) return;
+        setError("Network error while loading studio workspace");
         setWorkspaces([]);
         onSelect(null);
-        return;
+      } finally {
+        if (active) setLoading(false);
       }
-      const list = data.workspaces ?? [];
-      setWorkspaces(list);
-
-      const preferred =
-        (session.workspaceId && list.find((w) => w.id === session.workspaceId)) || list[0] || null;
-      if (preferred) {
-        setSelectedWorkspaceId(preferred.id);
-        saveClientSession({
-          workspaceId: preferred.id,
-          workspaceName: preferred.name,
-          userId: preferred.userId,
-        });
-        onSelect({
-          workspaceId: preferred.id,
-          workspaceName: preferred.name,
-          userId: preferred.userId,
-          planTier: preferred.planTier,
-        });
-      } else {
-        setSelectedWorkspaceId("");
-        onSelect(null);
-      }
-    } catch {
-      setError("Erreur réseau lors du chargement des workspaces");
-      setWorkspaces([]);
-      onSelect(null);
-    } finally {
-      setLoading(false);
     }
-  }
-
-  useEffect(() => {
-    void fetchWorkspaces();
+    void loadOwnedWorkspaces();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function onCreateWorkspace(e: React.FormEvent) {
-    e.preventDefault();
-    if (!sessionUserId || !newWorkspaceName.trim() || creating) return;
-    setError(null);
-    setCreating(true);
-    try {
-      const res = await fetch("/api/workspaces", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: newWorkspaceName.trim(),
-          playbookType: "creator",
-          ownerUserId: sessionUserId,
-        }),
+  function handleChange(id: string) {
+    setSelectedWorkspaceId(id);
+    const found = workspaces.find((w) => w.id === id);
+    if (found && sessionUserId) {
+      saveClientSession({ workspaceId: found.id, workspaceName: found.name, userId: sessionUserId });
+      onSelect({
+        workspaceId: found.id,
+        workspaceName: found.name,
+        userId: sessionUserId,
+        planTier: found.planTier,
       });
-      const data = (await res.json()) as { workspace?: { id: string; name: string }; error?: string };
-      if (!res.ok || !data.workspace) {
-        setError(data.error ?? "Impossible de créer le workspace");
-        return;
-      }
-      saveClientSession({ workspaceId: data.workspace.id, workspaceName: data.workspace.name });
-      setNewWorkspaceName("");
-      setWorkspaceQuery("");
-      await fetchWorkspaces();
-    } catch {
-      setError("Erreur réseau lors de la création du workspace");
-    } finally {
-      setCreating(false);
     }
   }
 
+  const current = workspaces.find((w) => w.id === selectedWorkspaceId);
+
   return (
-    <section
+    <div
       style={{
-        maxWidth: 560,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 12,
+        flexWrap: "wrap",
+        padding: "10px 14px",
+        borderRadius: 10,
         background: "#111115",
         border: "1px solid #27272a",
-        borderRadius: 12,
-        padding: 20,
-        marginBottom: 20,
-        display: "grid",
-        gap: 10,
+        marginBottom: 16,
+        fontSize: 13,
       }}
     >
-      <label style={{ fontSize: 13, fontWeight: 600, color: "#d4d4d8" }}>
-        Workspace (recherche par nom)
-      </label>
-      <div style={{ display: "flex", gap: 8 }}>
-        <input
-          placeholder="Rechercher un workspace par nom..."
-          value={workspaceQuery}
-          onChange={(e) => setWorkspaceQuery(e.target.value)}
-          style={{
-            flex: 1,
-            padding: 10,
-            borderRadius: 8,
-            border: "1px solid #3f3f46",
-            background: "#18181b",
-            color: "#fafafa",
-          }}
-        />
-        <button
-          type="button"
-          onClick={() => void fetchWorkspaces(workspaceQuery)}
-          style={{
-            padding: "10px 14px",
-            borderRadius: 8,
-            border: "1px solid #3f3f46",
-            background: "#18181b",
-            color: "#fafafa",
-            cursor: "pointer",
-          }}
-        >
-          Rechercher
-        </button>
-      </div>
-
       {loading ? (
-        <p style={{ fontSize: 13, color: "#a1a1aa" }}>Chargement des workspaces...</p>
-      ) : workspaces.length > 0 ? (
-        <select
-          value={selectedWorkspaceId}
-          onChange={(e) => {
-            const id = e.target.value;
-            setSelectedWorkspaceId(id);
-            const found = workspaces.find((w) => w.id === id) ?? null;
-            if (found) {
-              saveClientSession({ workspaceId: found.id, workspaceName: found.name, userId: found.userId });
-              onSelect({ workspaceId: found.id, workspaceName: found.name, userId: found.userId, planTier: found.planTier });
-            } else {
-              onSelect(null);
-            }
-          }}
-          style={{
-            padding: 10,
-            borderRadius: 8,
-            border: "1px solid #3f3f46",
-            background: "#18181b",
-            color: "#fafafa",
-          }}
-        >
-          {workspaces.map((ws) => (
-            <option key={ws.id} value={ws.id}>
-              {ws.name} ({ws.playbookType})
-            </option>
-          ))}
-        </select>
-      ) : (
-        <div style={{ padding: 12, borderRadius: 8, background: "#18181b", border: "1px solid #27272a" }}>
-          <p style={{ fontSize: 13, color: "#d4d4d8", marginBottom: 10 }}>
-            Aucun workspace trouvé{workspaceQuery ? ` pour « ${workspaceQuery} »` : ""}.
-          </p>
-          {sessionUserId ? (
-            <form onSubmit={onCreateWorkspace} style={{ display: "flex", gap: 8 }}>
-              <input
-                placeholder="Nom du nouveau workspace"
-                value={newWorkspaceName}
-                onChange={(e) => setNewWorkspaceName(e.target.value)}
-                required
-                style={{
-                  flex: 1,
-                  padding: 8,
-                  borderRadius: 8,
-                  border: "1px solid #3f3f46",
-                  background: "#09090b",
-                  color: "#fafafa",
-                }}
-              />
-              <button
-                type="submit"
-                style={{
-                  background: "#6366f1",
-                  color: "#ffffff",
-                  padding: "8px 14px",
-                  borderRadius: 8,
-                  fontWeight: 600,
-                  border: "none",
-                  cursor: "pointer",
-                }}
-              >
-                Créer
-              </button>
-            </form>
+        <span style={{ color: "#a1a1aa" }}>Loading your studio...</span>
+      ) : !sessionUserId ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ color: "#fbbf24" }}>Sign in to access your studio.</span>
+          <Link href="/login" style={{ color: "#818cf8", fontWeight: 600 }}>
+            Sign in →
+          </Link>
+        </div>
+      ) : error ? (
+        <span style={{ color: "#fda4af" }}>{error}</span>
+      ) : current ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span style={{ color: "#a1a1aa" }}>Studio:</span>
+          {workspaces.length > 1 ? (
+            <select
+              value={selectedWorkspaceId}
+              onChange={(e) => handleChange(e.target.value)}
+              style={{
+                padding: "4px 8px",
+                borderRadius: 6,
+                border: "1px solid #3f3f46",
+                background: "#18181b",
+                color: "#fafafa",
+                fontWeight: 600,
+              }}
+            >
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name} ({w.planTier ?? "starter"})
+                </option>
+              ))}
+            </select>
           ) : (
-            <Link href="/signup" style={{ color: "#818cf8", fontSize: 13, fontWeight: 600 }}>
-              Créer un compte et un workspace →
-            </Link>
+            <strong style={{ color: "#fafafa" }}>{current.name}</strong>
           )}
-          {error && <p style={{ fontSize: 12, color: "#f43f5e", marginTop: 8 }}>{error}</p>}
+          <span
+            style={{
+              fontSize: 11,
+              padding: "2px 8px",
+              borderRadius: 999,
+              background: "#1e1b4b",
+              color: "#a5b4fc",
+              fontWeight: 600,
+              textTransform: "uppercase",
+            }}
+          >
+            {current.planTier ?? "starter"}
+          </span>
+        </div>
+      ) : (
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ color: "#a1a1aa" }}>No studio found for your account.</span>
+          <Link href="/signup" style={{ color: "#818cf8", fontWeight: 600 }}>
+            Choose a plan →
+          </Link>
         </div>
       )}
-    </section>
+
+      <div style={{ display: "flex", gap: 12, fontSize: 12 }}>
+        <Link href="/dashboard" style={{ color: "#a1a1aa", textDecoration: "none" }}>
+          Home
+        </Link>
+        <Link href="/library/characters" style={{ color: "#a1a1aa", textDecoration: "none" }}>
+          Avatars
+        </Link>
+        <Link href="/projects/new" style={{ color: "#a1a1aa", textDecoration: "none" }}>
+          New Video
+        </Link>
+        <Link href="/settings/billing" style={{ color: "#a1a1aa", textDecoration: "none" }}>
+          Billing
+        </Link>
+      </div>
+    </div>
   );
 }
