@@ -46,6 +46,7 @@ export default function ProjectStudioEditPage({
   const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [variants, setVariants] = useState<VariantRecord[]>([]);
+  const [characters, setCharacters] = useState<Array<{ id: string; name: string; baseImageUrl: string }>>([]);
   const [sceneGraph, setSceneGraph] = useState<SceneGraph | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playheadMs, setPlayheadMs] = useState(0);
@@ -95,6 +96,13 @@ export default function ProjectStudioEditPage({
         setClaims(data?.claims ?? []);
       })
       .catch(() => setClaims([]));
+
+    fetch(`/api/library/characters?${qs.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { characters?: Array<{ id: string; name: string; baseImageUrl: string }> } | null) => {
+        setCharacters(data?.characters ?? []);
+      })
+      .catch(() => setCharacters([]));
   }, [projectId, selected]);
 
   const totalDurationMs = useMemo(() => {
@@ -142,21 +150,40 @@ export default function ProjectStudioEditPage({
     }
   }, [playheadMs, playing, activeSegment]);
 
-  const activeWord = useMemo(() => {
-    if (!activeSegment) return "";
-    if (activeSegment.words?.length) {
-      const found = activeSegment.words.find(
-        (w) => playheadMs >= w.startMs && playheadMs < w.endMs,
+  const avatarImageUrl = useMemo(() => {
+    if (!characters.length) return null;
+    const match = sceneGraph?.characterId
+      ? characters.find((c) => c.id === sceneGraph.characterId)
+      : undefined;
+    return (match ?? characters[0])?.baseImageUrl ?? null;
+  }, [characters, sceneGraph?.characterId]);
+
+  const activeCaptionChunk = useMemo(() => {
+    if (!activeSegment) return { words: [] as string[], activeIndex: -1 };
+    const timedWords = activeSegment.words?.length ? activeSegment.words : null;
+    const rawWords = timedWords
+      ? timedWords.map((w) => w.word)
+      : activeSegment.scriptText.split(/\s+/).filter(Boolean);
+    if (rawWords.length === 0) return { words: [] as string[], activeIndex: -1 };
+
+    let currentWordIdx = 0;
+    if (timedWords) {
+      const idx = timedWords.findIndex((w) => playheadMs >= w.startMs && playheadMs < w.endMs);
+      currentWordIdx = idx >= 0 ? idx : Math.min(rawWords.length - 1, Math.floor(((playheadMs - activeSegment.startMs) / Math.max(1, activeSegment.endMs - activeSegment.startMs)) * rawWords.length));
+    } else {
+      const progress = Math.max(
+        0,
+        Math.min(0.999, (playheadMs - activeSegment.startMs) / Math.max(1, activeSegment.endMs - activeSegment.startMs)),
       );
-      if (found) return found.word;
+      currentWordIdx = Math.floor(progress * rawWords.length);
     }
-    const words = activeSegment.scriptText.split(/\s+/).filter(Boolean);
-    if (words.length === 0) return "";
-    const progress = Math.max(
-      0,
-      Math.min(0.99, (playheadMs - activeSegment.startMs) / Math.max(1, activeSegment.endMs - activeSegment.startMs)),
-    );
-    return words[Math.floor(progress * words.length)] ?? words[0];
+
+    const CHUNK_SIZE = 4;
+    const chunkStart = Math.floor(currentWordIdx / CHUNK_SIZE) * CHUNK_SIZE;
+    return {
+      words: rawWords.slice(chunkStart, chunkStart + CHUNK_SIZE),
+      activeIndex: currentWordIdx - chunkStart,
+    };
   }, [activeSegment, playheadMs]);
 
   function updateSegment(segmentId: string, patch: Partial<SceneSegment>) {
@@ -774,7 +801,7 @@ export default function ProjectStudioEditPage({
                 justifyContent: "space-between",
               }}
             >
-              {activeSegment?.brollMediaUrl && (
+              {activeSegment?.brollMediaUrl ? (
                 <video
                   ref={videoRef}
                   src={activeSegment.brollMediaUrl}
@@ -793,11 +820,30 @@ export default function ProjectStudioEditPage({
                     pointerEvents: "none",
                   }}
                 />
+              ) : (
+                !activeSegment?.skipLipSyncOnFullBroll &&
+                avatarImageUrl && (
+                  <img
+                    src={avatarImageUrl}
+                    alt="Avatar background"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      opacity: 0.9,
+                      zIndex: 1,
+                      pointerEvents: "none",
+                    }}
+                  />
+                )
               )}
 
               {activeSegment &&
                 !activeSegment.skipLipSyncOnFullBroll &&
                 activeSegment.avatarOverlay?.enabled !== false &&
+                (activeSegment.brollMediaUrl || !avatarImageUrl) &&
                 (() => {
                   const pos = activeSegment.avatarOverlay?.position ?? "bottom-right";
                   const sizeKey = activeSegment.avatarOverlay?.size ?? "M";
@@ -813,6 +859,7 @@ export default function ProjectStudioEditPage({
                         borderRadius: shape === "circle" ? "999px" : "12px",
                         border: "2px solid #818cf8",
                         background: "linear-gradient(135deg, #4f46e5, #18181b)",
+                        overflow: "hidden",
                         display: "grid",
                         placeItems: "center",
                         fontSize: 10,
@@ -825,7 +872,15 @@ export default function ProjectStudioEditPage({
                         right: pos.endsWith("right") ? 14 : undefined,
                       }}
                     >
-                      Avatar
+                      {avatarImageUrl ? (
+                        <img
+                          src={avatarImageUrl}
+                          alt="Avatar medallion"
+                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                        />
+                      ) : (
+                        "Avatar"
+                      )}
                     </div>
                   );
                 })()}
@@ -844,24 +899,35 @@ export default function ProjectStudioEditPage({
               <div style={{ position: "relative", zIndex: 3, textAlign: "center", padding: "16px 8px" }}>
                 <div
                   dir={sceneGraph.rtl ? "rtl" : "ltr"}
+                  data-testid="preview-caption-chunk"
                   style={{
-                    display: "inline-block",
+                    display: "inline-flex",
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                    gap: "6px",
                     background: "rgba(9, 9, 11, 0.85)",
                     padding: "8px 14px",
-                    borderRadius: 8,
-                    fontSize: 20,
+                    borderRadius: 10,
+                    fontSize: 18,
                     fontWeight: 800,
-                    color: "#facc15",
+                    lineHeight: 1.3,
                   }}
                 >
-                  {activeWord || "..."}
+                  {activeCaptionChunk.words.length > 0 ? (
+                    activeCaptionChunk.words.map((w, idx) => (
+                      <span
+                        key={`${w}-${idx}`}
+                        style={{
+                          color: idx === activeCaptionChunk.activeIndex ? "#facc15" : "#ffffff",
+                        }}
+                      >
+                        {w}
+                      </span>
+                    ))
+                  ) : (
+                    <span style={{ color: "#a1a1aa" }}>...</span>
+                  )}
                 </div>
-                <p
-                  dir={sceneGraph.rtl ? "rtl" : "ltr"}
-                  style={{ fontSize: 13, color: "#e4e4e7", marginTop: 12 }}
-                >
-                  {activeSegment?.scriptText}
-                </p>
                 {activeSegment?.citations
                   ?.filter((c) => c.enabled && playheadMs >= c.startMs && playheadMs <= c.endMs)
                   .slice(0, 1)
@@ -927,11 +993,19 @@ export default function ProjectStudioEditPage({
                   padding: 16,
                   fontSize: 13,
                   display: "grid",
-                  gap: 6,
+                  gap: 8,
                 }}
               >
                 <div style={{ fontWeight: 700, color: "#34d399" }}>Latest Render Output</div>
-                <div style={{ wordBreak: "break-all", color: "#d4d4d8" }}>{latestRenderUrl}</div>
+                {!latestRenderUrl.includes("sceneflow.local") && (
+                  <video
+                    src={latestRenderUrl}
+                    controls
+                    playsInline
+                    style={{ width: "100%", maxHeight: 320, borderRadius: 8, background: "#000" }}
+                  />
+                )}
+                <div style={{ wordBreak: "break-all", color: "#d4d4d8", fontSize: 11 }}>{latestRenderUrl}</div>
                 {renderMeta && (
                   <div style={{ fontSize: 12, color: "#a1a1aa" }}>
                     Avatar GPU calls: {renderMeta.avatarCallsMade} · Lip-sync skipped: {renderMeta.lipSyncSkippedCount} · Remaining credits: {renderMeta.creditBalance}
