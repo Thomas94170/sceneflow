@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { saveClientSession } from "@/lib/client-session";
 
 export default function SignupSuccessPage() {
   const router = useRouter();
@@ -26,6 +27,7 @@ export default function SignupSuccessPage() {
       .then(async (res) => {
         const data = (await res.json()) as {
           userId?: string;
+          email?: string;
           workspaceId?: string;
           planTier?: string;
           creditBalance?: number;
@@ -36,15 +38,12 @@ export default function SignupSuccessPage() {
           setMessage(data.error ?? "Payment verification failed. Account was not created.");
           return;
         }
-        localStorage.setItem(
-          "sceneflow_workspace_selection",
-          JSON.stringify({
-            workspaceId: data.workspaceId,
-            userId: data.userId,
-            workspaceName: `${data.planTier?.toUpperCase() ?? "STARTER"} Studio`,
-            creditBalance: data.creditBalance ?? 20,
-          }),
-        );
+        saveClientSession({
+          userId: data.userId,
+          email: data.email,
+          workspaceId: data.workspaceId,
+          workspaceName: `${data.planTier?.toUpperCase() ?? "STARTER"} Studio`,
+        });
         setStatus("ok");
         setMessage(`Subscription active (${data.planTier} · ${data.creditBalance} credits)! Redirecting to Studio...`);
         setTimeout(() => router.push("/dashboard"), 1200);

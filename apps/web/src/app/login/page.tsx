@@ -27,7 +27,7 @@ export default function LoginPage() {
         setError(data.error ?? "Invalid credentials");
         return;
       }
-      saveClientSession({ userId: data.user.id, email });
+      saveClientSession({ userId: data.user.id, email, workspaceId: undefined, workspaceName: undefined });
       router.push("/dashboard");
     } catch {
       setError("Network error");
