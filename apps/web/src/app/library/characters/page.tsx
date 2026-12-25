@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ConsentVerificationBox, type VerifiedConsentAudit } from "@/components/ConsentVerificationBox";
 import { MediaDropzone } from "@/components/MediaDropzone";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 
@@ -10,6 +11,8 @@ interface CharacterItem {
   name: string;
   baseImageUrl: string;
   pulidEmbeddingRef: string | null;
+  consentStatus?: "pending" | "verified" | "rejected";
+  consentType?: "video_declaration" | "signed_document" | null;
   voiceProviderConfig: {
     providerId?: string;
     language?: string;
@@ -40,7 +43,7 @@ export default function LibraryCharactersPage() {
   const [prompt, setPrompt] = useState("");
   const [realPhotoUrl, setRealPhotoUrl] = useState("");
   const [realVoiceRefUrl, setRealVoiceRefUrl] = useState("");
-  const [consentVerificationUrl, setConsentVerificationUrl] = useState("");
+  const [consentAudit, setConsentAudit] = useState<VerifiedConsentAudit | null>(null);
   const [language, setLanguage] = useState("en");
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
@@ -70,6 +73,10 @@ export default function LibraryCharactersPage() {
       if (!selected) setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant de générer." });
       return;
     }
+    if (mode === "real" && !consentAudit) {
+      setStatus({ type: "error", text: "Please complete and verify Consent Verification before creating a real avatar." });
+      return;
+    }
     setStatus(null);
     setLoading(true);
     try {
@@ -85,7 +92,13 @@ export default function LibraryCharactersPage() {
               isRealLikeness: true,
               realPhotoUrl: realPhotoUrl.trim(),
               realVoiceRefUrl: realVoiceRefUrl.trim() || undefined,
-              consentVerificationUrl: consentVerificationUrl.trim(),
+              consentVerificationUrl: consentAudit!.consentVerificationUrl,
+              consentType: consentAudit!.consentType,
+              consentStatus: consentAudit!.consentStatus,
+              consentDeclaredName: consentAudit!.consentDeclaredName,
+              consentExtractedText: consentAudit!.consentExtractedText,
+              consentVerifiedAt: consentAudit!.consentVerifiedAt,
+              consentChallengeId: consentAudit!.consentChallengeId ?? undefined,
             }
           : {
               workspaceId: selected.workspaceId,
@@ -111,7 +124,7 @@ export default function LibraryCharactersPage() {
       setPrompt("");
       setRealPhotoUrl("");
       setRealVoiceRefUrl("");
-      setConsentVerificationUrl("");
+      setConsentAudit(null);
       setStatus({
         type: "ok",
         text:
@@ -255,16 +268,12 @@ export default function LibraryCharactersPage() {
               value={realVoiceRefUrl}
               onUploaded={setRealVoiceRefUrl}
             />
-            <MediaDropzone
+            <ConsentVerificationBox
               workspaceId={selected?.workspaceId ?? ""}
               userId={selected?.userId ?? ""}
-              purpose="consent"
-              accept=".mp4,.mov,.webm,.pdf,.png,.jpg,video/*,application/pdf,image/*"
-              label="Consent Verification (Video or Signed PDF)"
-              hint=".mp4, .mov, .pdf, .png"
-              value={consentVerificationUrl}
-              onUploaded={setConsentVerificationUrl}
-              required
+              characterName={name}
+              language={language}
+              onVerified={setConsentAudit}
             />
           </>
         )}
@@ -308,12 +317,62 @@ export default function LibraryCharactersPage() {
               border: "1px solid #27272a",
               borderRadius: 10,
               padding: 16,
+              display: "flex",
+              alignItems: "center",
+              gap: 16,
             }}
           >
-            <div style={{ fontWeight: 700 }}>{c.name}</div>
-            <div style={{ fontSize: 12, color: "#a1a1aa" }}>
-              PuLID: {c.pulidEmbeddingRef} · Voice: {c.voiceProviderConfig.providerId} ({c.voiceProviderConfig.language})
+            <img
+              src={c.baseImageUrl}
+              alt={c.name}
+              style={{
+                width: 64,
+                height: 64,
+                borderRadius: 10,
+                objectFit: "cover",
+                border: "1px solid #3f3f46",
+                background: "#18181b",
+                flexShrink: 0,
+              }}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 700 }}>{c.name}</span>
+                {c.consentStatus === "verified" && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      background: "#064e3b",
+                      color: "#34d399",
+                      fontWeight: 600,
+                    }}
+                  >
+                    ✓ Consent Verified
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 4 }}>
+                PuLID: {c.pulidEmbeddingRef} · Voice: {c.voiceProviderConfig.providerId} ({c.voiceProviderConfig.language})
+              </div>
             </div>
+            <Link
+              href="/projects/new"
+              style={{
+                fontSize: 12,
+                padding: "8px 12px",
+                borderRadius: 8,
+                background: "#1e1b4b",
+                border: "1px solid #6366f1",
+                color: "#c7d2fe",
+                textDecoration: "none",
+                fontWeight: 600,
+                flexShrink: 0,
+              }}
+            >
+              Use in Video →
+            </Link>
           </div>
         ))}
       </div>

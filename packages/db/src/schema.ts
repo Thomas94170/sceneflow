@@ -52,6 +52,18 @@ export const workspaceMembers = pgTable("workspace_members", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const consentChallenges = pgTable("consent_challenges", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  code: text("code").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const libraryCharacters = pgTable("library_characters", {
   id: uuid("id").defaultRandom().primaryKey(),
   workspaceId: uuid("workspace_id")
@@ -62,6 +74,17 @@ export const libraryCharacters = pgTable("library_characters", {
   pulidEmbeddingRef: text("pulid_embedding_ref"),
   voiceProviderConfig: jsonb("voice_provider_config").notNull().default({}),
   consentVerificationUrl: text("consent_verification_url"),
+  consentType: text("consent_type").$type<"video_declaration" | "signed_document">(),
+  consentStatus: text("consent_status")
+    .$type<"pending" | "verified" | "rejected">()
+    .notNull()
+    .default("pending"),
+  consentDeclaredName: text("consent_declared_name"),
+  consentExtractedText: text("consent_extracted_text"),
+  consentVerifiedAt: timestamp("consent_verified_at", { withTimezone: true }),
+  consentChallengeId: uuid("consent_challenge_id").references(() => consentChallenges.id, {
+    onDelete: "set null",
+  }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

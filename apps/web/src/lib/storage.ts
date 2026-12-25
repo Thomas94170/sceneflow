@@ -1,3 +1,4 @@
+import { createHash, createHmac } from "node:crypto";
 import { DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 export interface StorageCleaner {
@@ -59,4 +60,81 @@ export function getStorageCleaner(): StorageCleaner {
     return new R2StorageCleaner({ accountId, accessKeyId, secretAccessKey, bucketName });
   }
   return new InMemoryStorageCleaner();
+}
+
+export function isR2Configured(): boolean {
+  return Boolean(
+    process.env.R2_ACCOUNT_ID &&
+      process.env.R2_ACCESS_KEY_ID &&
+      process.env.R2_SECRET_ACCESS_KEY,
+  );
+}
+
+function hmacSha256(key: Buffer | string, data: string): Buffer {
+  return createHmac("sha256", key).update(data, "utf8").digest();
+}
+
+function sha256Hex(data: string): string {
+  return createHash("sha256").update(data, "utf8").digest("hex");
+}
+
+/** Generate an AWS SigV4 presigned PUT or GET URL for Cloudflare R2 without external dependencies. */
+export function createR2PresignedUrl(input: {
+  method: "PUT" | "GET";
+  key: string;
+  expiresInSec?: number;
+  accountId?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  bucketName?: string;
+}): string {
+  const accountId = input.accountId ?? process.env.R2_ACCOUNT_ID ?? "";
+  const accessKeyId = input.accessKeyId ?? process.env.R2_ACCESS_KEY_ID ?? "";
+  const secretAccessKey = input.secretAccessKey ?? process.env.R2_SECRET_ACCESS_KEY ?? "";
+  const bucketName = input.bucketName ?? process.env.R2_BUCKET_NAME ?? "sceneflow-media";
+  const expiresInSec = input.expiresInSec ?? 900;
+
+  const host = `${accountId}.r2.cloudflarestorage.com`;
+  const cleanKey = input.key.replace(/^\/+/, "");
+  const canonicalUri = `/${bucketName}/${cleanKey.split("/").map(encodeURIComponent).join("/")}`;
+
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const credentialScope = `${dateStamp}/auto/s3/aws4_request`;
+
+  const queryParams = new URLSearchParams({
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": `${accessKeyId}/${credentialScope}`,
+    "X-Amz-Date": amzDate,
+    "X-Amz-Expires": String(expiresInSec),
+    "X-Amz-SignedHeaders": "host",
+  });
+  queryParams.sort();
+  const canonicalQuery = queryParams.toString();
+
+  const canonicalHeaders = `host:${host}\n`;
+  const canonicalRequest = [
+    input.method,
+    canonicalUri,
+    canonicalQuery,
+    canonicalHeaders,
+    "host",
+    "UNSIGNED-PAYLOAD",
+  ].join("\n");
+
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join("\n");
+
+  const kDate = hmacSha256(`AWS4${secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, "auto");
+  const kService = hmacSha256(kRegion, "s3");
+  const kSigning = hmacSha256(kService, "aws4_request");
+  const signature = createHmac("sha256", kSigning).update(stringToSign, "utf8").digest("hex");
+
+  return `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
 }

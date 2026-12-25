@@ -70,6 +70,12 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       realVoiceRefUrl?: string;
       realPhotoUrl?: string;
       consentVerificationUrl?: string;
+      consentType?: "video_declaration" | "signed_document";
+      consentStatus?: "pending" | "verified" | "rejected";
+      consentDeclaredName?: string;
+      consentExtractedText?: string;
+      consentVerifiedAt?: string;
+      consentChallengeId?: string;
     };
 
     const userId = body.userId ?? req.headers.get("x-user-id");
@@ -101,6 +107,14 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       return NextResponse.json(
         { error: "Verified consent (consentVerificationUrl) is required for real voice or photo uploads" },
         { status: 403 },
+      );
+    }
+
+    if (body.consentStatus === "rejected") {
+      if (idempotencyCacheKey) characterIdempotencyCache.delete(idempotencyCacheKey);
+      return NextResponse.json(
+        { error: "Consent verification was rejected and cannot be used for character creation" },
+        { status: 422 },
       );
     }
 
@@ -146,6 +160,12 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       baseImageUrl: sheet.baseImageUrl,
       pulidEmbeddingRef: sheet.pulidEmbeddingRef,
       consentVerificationUrl: body.consentVerificationUrl ?? null,
+      consentType: body.consentType ?? null,
+      consentStatus: body.consentStatus ?? "pending",
+      consentDeclaredName: body.consentDeclaredName ?? null,
+      consentExtractedText: body.consentExtractedText ?? null,
+      consentVerifiedAt: body.consentVerifiedAt ? new Date(body.consentVerifiedAt) : null,
+      consentChallengeId: body.consentChallengeId ?? null,
       voiceProviderConfig: {
         providerId: voiceProvider.id,
         tier,
