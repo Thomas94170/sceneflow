@@ -68,10 +68,31 @@ async function loadMediaBuffer(url: string): Promise<{ buffer: Buffer; filename:
     throw new Error(`Failed to fetch consent media (${res.status})`);
   }
   const arrayBuf = await res.arrayBuffer();
+  let filename = "consent-media.mp4";
+  let ext = ".mp4";
+  try {
+    const pathname = new URL(url).pathname;
+    const base = path.basename(pathname);
+    if (base && base.includes(".")) {
+      filename = base;
+      ext = path.extname(base).toLowerCase();
+    }
+  } catch {
+    // keep default
+  }
+  const mimeByExt: Record<string, string> = {
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".mp4": "video/mp4",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".pdf": "application/pdf",
+  };
   return {
     buffer: Buffer.from(arrayBuf),
-    filename: "consent-media.mp4",
-    mimeType: res.headers.get("content-type") ?? "video/mp4",
+    filename,
+    mimeType: res.headers.get("content-type")?.split(";")[0] || mimeByExt[ext] || "video/mp4",
   };
 }
 
