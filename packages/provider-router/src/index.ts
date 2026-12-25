@@ -30,6 +30,7 @@ export interface AvatarRenderInput {
   characterBaseImageUrl: string;
   pulidEmbeddingRef?: string;
   audioUrl: string;
+  targetDurationSec?: number;
 }
 
 export interface AvatarProvider {

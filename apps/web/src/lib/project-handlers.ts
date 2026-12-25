@@ -7,6 +7,7 @@ import {
   getProjectById,
   getWorkspaceById,
   isWorkspaceMember,
+  listCharactersByWorkspace,
   listDirectorRulesByWorkspace,
   listProjectsByWorkspace,
   listProjectVariants,
@@ -40,7 +41,7 @@ import {
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
 import { repurposeProjectWithSaga, type RepurposeRenderer } from "./repurpose-service";
-import { getStorageCleaner, type StorageCleaner } from "./storage";
+import { getStorageCleaner, refreshR2SignedUrlIfNeeded, type StorageCleaner } from "./storage";
 import { isValidHttpUrl, isValidUuid } from "./validation";
 
 interface ProjectDeps {
@@ -121,6 +122,11 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       language?: LanguageCode;
       aspectRatio?: AspectRatio;
       backgroundVideoUrl?: string;
+      durationMode?: "auto" | "manual";
+      targetDurationSec?: number;
+      introDurationSec?: number;
+      endBehavior?: "stop_on_speech_end" | "hold_until_target" | "cut_at_sec";
+      cutAtSec?: number;
       sceneGraph?: unknown;
     };
 
@@ -221,7 +227,14 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         brandTone,
         activeRules,
       });
-      compiledSceneGraph = compiled.sceneGraph;
+      compiledSceneGraph = {
+        ...compiled.sceneGraph,
+        durationMode: body.durationMode ?? "auto",
+        targetDurationSec: body.targetDurationSec,
+        introDurationSec: body.introDurationSec,
+        endBehavior: body.endBehavior ?? "stop_on_speech_end",
+        cutAtSec: body.cutAtSec,
+      };
       if (trimmedBgVideoUrl) {
         compiledSceneGraph = {
           ...compiledSceneGraph,
@@ -448,12 +461,20 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
       generatedUrls: [],
     };
 
+    const workspaceChars = await listCharactersByWorkspace(db, body.workspaceId);
+    const matchedChar =
+      (parsed.data.characterId
+        ? workspaceChars.find((c) => c.id === parsed.data.characterId)
+        : undefined) ?? workspaceChars.find((c) => !c.baseImageUrl.includes("sceneflow.local")) ?? workspaceChars[0];
+
     let renderResult;
     try {
       renderResult = await runSegmentedRenderJob({
         sceneGraph: parsed.data,
         tier: policy.avatarTier,
         router: deps.router,
+        characterBaseImageUrl: matchedChar ? refreshR2SignedUrlIfNeeded(matchedChar.baseImageUrl) : undefined,
+        pulidEmbeddingRef: matchedChar?.pulidEmbeddingRef ?? undefined,
         checkpoint,
         retryBackoffMs: deps.retryBackoffMs ?? 0,
       });
@@ -488,6 +509,7 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
       avatarCallsMade: renderResult.avatarCallsMade,
       lipSyncSkippedCount: renderResult.lipSyncSkippedCount,
       creditBalance: debitedWorkspace.creditBalance,
+      durationWarnings: renderResult.durationWarnings,
       sceneGraph: renderResult.updatedSceneGraph,
     };
 

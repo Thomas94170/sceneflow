@@ -53,6 +53,9 @@ export const SceneSegmentSchema = z.object({
   citations: z.array(CitationOverlaySchema).default([]),
 });
 
+export const DurationModeSchema = z.enum(["auto", "manual"]);
+export const EndBehaviorSchema = z.enum(["stop_on_speech_end", "hold_until_target", "cut_at_sec"]);
+
 export const SceneGraphSchema = z.object({
   projectId: z.string(),
   language: LanguageCodeSchema.default("en"),
@@ -60,6 +63,11 @@ export const SceneGraphSchema = z.object({
   fps: z.number().int().positive().default(30),
   aspectRatio: AspectRatioSchema.default("9:16"),
   characterId: z.string(),
+  durationMode: DurationModeSchema.optional(),
+  targetDurationSec: z.number().positive().optional(),
+  introDurationSec: z.number().positive().optional(),
+  endBehavior: EndBehaviorSchema.optional(),
+  cutAtSec: z.number().positive().optional(),
   segments: z.array(SceneSegmentSchema).min(1),
 });
 
@@ -69,3 +77,64 @@ export type CitationOverlay = z.infer<typeof CitationOverlaySchema>;
 export type AvatarOverlay = z.infer<typeof AvatarOverlaySchema>;
 export type BackgroundAudioMode = z.infer<typeof BackgroundAudioModeSchema>;
 export type BackgroundFit = z.infer<typeof BackgroundFitSchema>;
+export type DurationMode = z.infer<typeof DurationModeSchema>;
+export type EndBehavior = z.infer<typeof EndBehaviorSchema>;
+
+export function resolveSegmentDurationMs(input: {
+  role: "intro" | "body";
+  startMs: number;
+  currentDurationMs: number;
+  speechDurationMs: number;
+  durationMode?: DurationMode;
+  introDurationSec?: number;
+  targetDurationSec?: number;
+  endBehavior?: EndBehavior;
+  cutAtSec?: number;
+}): { durationMs: number; warning?: string } {
+  const mode = input.durationMode ?? "auto";
+  const speechPlusPad = Math.max(1000, input.speechDurationMs + 300);
+
+  if (mode === "auto") {
+    return { durationMs: speechPlusPad };
+  }
+
+  if (input.role === "intro") {
+    const desiredMs = input.introDurationSec ? Math.round(input.introDurationSec * 1000) : input.currentDurationMs;
+    if (input.speechDurationMs > desiredMs) {
+      return {
+        durationMs: speechPlusPad,
+        warning: `Intro auto-extended from ${(desiredMs / 1000).toFixed(1)}s to ${(speechPlusPad / 1000).toFixed(1)}s so speech is not cut off.`,
+      };
+    }
+    return { durationMs: desiredMs };
+  }
+
+  const desiredTotalMs = input.targetDurationSec
+    ? Math.round(input.targetDurationSec * 1000)
+    : input.startMs + input.currentDurationMs;
+  const desiredSegMs = Math.max(1000, desiredTotalMs - input.startMs);
+
+  if (input.speechDurationMs > desiredSegMs) {
+    return {
+      durationMs: speechPlusPad,
+      warning: `Body auto-extended from ${(desiredSegMs / 1000).toFixed(1)}s to ${(speechPlusPad / 1000).toFixed(1)}s so speech is not cut off.`,
+    };
+  }
+
+  const endBehavior = input.endBehavior ?? "stop_on_speech_end";
+  if (endBehavior === "hold_until_target") {
+    return { durationMs: desiredSegMs };
+  }
+  if (endBehavior === "cut_at_sec" && typeof input.cutAtSec === "number") {
+    const cutSegMs = Math.round(input.cutAtSec * 1000) - input.startMs;
+    if (cutSegMs < input.speechDurationMs) {
+      return {
+        durationMs: speechPlusPad,
+        warning: `Cut time (${input.cutAtSec}s) is shorter than speech; auto-extended to ${((input.startMs + speechPlusPad) / 1000).toFixed(1)}s.`,
+      };
+    }
+    return { durationMs: Math.min(desiredSegMs, cutSegMs) };
+  }
+
+  return { durationMs: Math.min(desiredSegMs, speechPlusPad) };
+}

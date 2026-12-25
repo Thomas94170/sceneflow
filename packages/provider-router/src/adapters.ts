@@ -165,6 +165,30 @@ export class HttpModalAvatarProvider implements AvatarProvider {
   }
 }
 
+export async function concatModalVideos(
+  videoUrls: string[],
+  opts: AdapterHttpOptions = {},
+): Promise<{ videoUrl: string } | null> {
+  const endpoint = opts.endpointUrl ?? process.env.MODAL_ENDPOINT_URL;
+  const token = opts.apiKey ?? process.env.MODAL_API_TOKEN;
+  if (!endpoint || videoUrls.length < 2) return null;
+
+  const res = await fetchWithBoundedRetry(
+    `${endpoint.replace(/\/$/, "")}/concat`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ videoUrls }),
+    },
+    { fetchFn: opts.fetchFn, backoffMs: opts.backoffMs },
+  );
+  const data = (await res.json()) as { videoUrl?: string };
+  return data.videoUrl ? { videoUrl: data.videoUrl } : null;
+}
+
 export class HttpModalCharacterImageProvider implements CharacterImageProvider {
   readonly id = "flux-pulid-serverless";
   readonly tier: ProviderTier = "open_source";

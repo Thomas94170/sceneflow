@@ -10,7 +10,7 @@ import { createDefaultProviderRouter, type ProviderRouter, type ProviderTier } f
 import { withBoundedRetry } from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
-import { getStorageCleaner, type StorageCleaner } from "./storage";
+import { getStorageCleaner, refreshR2SignedUrlIfNeeded, type StorageCleaner } from "./storage";
 import { isValidUuid } from "./validation";
 
 interface LibraryDeps {
@@ -45,7 +45,10 @@ export async function handleListCharacters(req: Request, deps: LibraryDeps = {})
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const characters = await listCharactersByWorkspace(db, workspaceId);
+    const characters = (await listCharactersByWorkspace(db, workspaceId)).map((c) => ({
+      ...c,
+      baseImageUrl: refreshR2SignedUrlIfNeeded(c.baseImageUrl),
+    }));
     return NextResponse.json({ characters }, { status: 200 });
   } catch (err) {
     return NextResponse.json(

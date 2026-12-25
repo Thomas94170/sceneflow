@@ -46,10 +46,12 @@ export default function ProjectStudioEditPage({
   const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [variants, setVariants] = useState<VariantRecord[]>([]);
+  const [characters, setCharacters] = useState<Array<{ id: string; name: string; baseImageUrl: string }>>([]);
   const [sceneGraph, setSceneGraph] = useState<SceneGraph | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playheadMs, setPlayheadMs] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [factChecking, setFactChecking] = useState(false);
@@ -95,6 +97,13 @@ export default function ProjectStudioEditPage({
         setClaims(data?.claims ?? []);
       })
       .catch(() => setClaims([]));
+
+    fetch(`/api/library/characters?${qs.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { characters?: Array<{ id: string; name: string; baseImageUrl: string }> } | null) => {
+        setCharacters(data?.characters ?? []);
+      })
+      .catch(() => setCharacters([]));
   }, [projectId, selected]);
 
   const totalDurationMs = useMemo(() => {
@@ -142,21 +151,51 @@ export default function ProjectStudioEditPage({
     }
   }, [playheadMs, playing, activeSegment]);
 
-  const activeWord = useMemo(() => {
-    if (!activeSegment) return "";
-    if (activeSegment.words?.length) {
-      const found = activeSegment.words.find(
-        (w) => playheadMs >= w.startMs && playheadMs < w.endMs,
-      );
-      if (found) return found.word;
+  const avatarImageUrl = useMemo(() => {
+    if (!characters.length) return null;
+    const match = sceneGraph?.characterId
+      ? characters.find((c) => c.id === sceneGraph.characterId)
+      : undefined;
+    const realFallback = characters.find((c) => !c.baseImageUrl.includes("sceneflow.local"));
+    return (match ?? realFallback ?? characters[0])?.baseImageUrl ?? null;
+  }, [characters, sceneGraph?.characterId]);
+
+  useEffect(() => {
+    const audioEl = audioRef.current;
+    if (!audioEl || !activeSegment?.audioUrl || activeSegment.audioUrl.includes("sceneflow.local")) return;
+    if (playing) {
+      void audioEl.play().catch(() => {});
+    } else {
+      audioEl.pause();
     }
-    const words = activeSegment.scriptText.split(/\s+/).filter(Boolean);
-    if (words.length === 0) return "";
-    const progress = Math.max(
-      0,
-      Math.min(0.99, (playheadMs - activeSegment.startMs) / Math.max(1, activeSegment.endMs - activeSegment.startMs)),
-    );
-    return words[Math.floor(progress * words.length)] ?? words[0];
+  }, [playing, activeSegment?.audioUrl]);
+
+  const activeCaptionChunk = useMemo(() => {
+    if (!activeSegment) return { words: [] as string[], activeIndex: -1 };
+    const timedWords = activeSegment.words?.length ? activeSegment.words : null;
+    const rawWords = timedWords
+      ? timedWords.map((w) => w.word)
+      : activeSegment.scriptText.split(/\s+/).filter(Boolean);
+    if (rawWords.length === 0) return { words: [] as string[], activeIndex: -1 };
+
+    let currentWordIdx = 0;
+    if (timedWords) {
+      const idx = timedWords.findIndex((w) => playheadMs >= w.startMs && playheadMs < w.endMs);
+      currentWordIdx = idx >= 0 ? idx : Math.min(rawWords.length - 1, Math.floor(((playheadMs - activeSegment.startMs) / Math.max(1, activeSegment.endMs - activeSegment.startMs)) * rawWords.length));
+    } else {
+      const progress = Math.max(
+        0,
+        Math.min(0.999, (playheadMs - activeSegment.startMs) / Math.max(1, activeSegment.endMs - activeSegment.startMs)),
+      );
+      currentWordIdx = Math.floor(progress * rawWords.length);
+    }
+
+    const CHUNK_SIZE = 4;
+    const chunkStart = Math.floor(currentWordIdx / CHUNK_SIZE) * CHUNK_SIZE;
+    return {
+      words: rawWords.slice(chunkStart, chunkStart + CHUNK_SIZE),
+      activeIndex: currentWordIdx - chunkStart,
+    };
   }, [activeSegment, playheadMs]);
 
   function updateSegment(segmentId: string, patch: Partial<SceneSegment>) {
@@ -226,6 +265,7 @@ export default function ProjectStudioEditPage({
         creditBalance?: number;
         sceneGraph?: SceneGraph;
         variant?: VariantRecord;
+        durationWarnings?: string[];
         error?: string;
       };
       if (!res.ok || !data.renderUrl) {
@@ -240,9 +280,13 @@ export default function ProjectStudioEditPage({
         avatarCallsMade: data.avatarCallsMade ?? 0,
         creditBalance: data.creditBalance ?? 0,
       });
+      const warnSuffix =
+        data.durationWarnings && data.durationWarnings.length > 0
+          ? ` ⚠️ ${data.durationWarnings.join(" ")}`
+          : "";
       setStatus({
         type: "ok",
-        text: `Render complete! Skipped GPU lip-sync on ${data.lipSyncSkippedCount ?? 0} B-roll segment(s).`,
+        text: `Render complete! Skipped GPU lip-sync on ${data.lipSyncSkippedCount ?? 0} B-roll segment(s).${warnSuffix}`,
       });
     } catch {
       setStatus({ type: "error", text: "Network error while rendering." });
@@ -714,6 +758,118 @@ export default function ProjectStudioEditPage({
               </div>
             ))}
 
+            <div
+              style={{
+                background: "#111115",
+                border: "1px solid #27272a",
+                borderRadius: 12,
+                padding: 14,
+                display: "grid",
+                gap: 10,
+              }}
+            >
+              <strong style={{ fontSize: 12, color: "#a5b4fc" }}>DURATION &amp; END-OF-SPEECH CONTROLS</strong>
+              <label style={{ fontSize: 11, color: "#d4d4d8", display: "grid", gap: 4 }}>
+                Duration Mode
+                <select
+                  value={sceneGraph.durationMode ?? "auto"}
+                  onChange={(e) =>
+                    setSceneGraph((prev) =>
+                      prev
+                        ? { ...prev, durationMode: e.target.value as "auto" | "manual" }
+                        : prev,
+                    )
+                  }
+                  style={{ padding: 7, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                >
+                  <option value="auto">Auto — Adapt Intro &amp; Body to speech (End when avatar finishes)</option>
+                  <option value="manual">Manual — Custom Intro &amp; Target Video Duration</option>
+                </select>
+              </label>
+
+              {(sceneGraph.durationMode ?? "auto") === "manual" && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                    Intro (sec)
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={sceneGraph.introDurationSec ?? 3}
+                      onChange={(e) =>
+                        setSceneGraph((prev) =>
+                          prev
+                            ? { ...prev, introDurationSec: Math.max(1, Number(e.target.value) || 3) }
+                            : prev,
+                        )
+                      }
+                      style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                    Target Total (sec)
+                    <input
+                      type="number"
+                      min={3}
+                      max={180}
+                      value={sceneGraph.targetDurationSec ?? 15}
+                      onChange={(e) =>
+                        setSceneGraph((prev) =>
+                          prev
+                            ? { ...prev, targetDurationSec: Math.max(3, Number(e.target.value) || 15) }
+                            : prev,
+                        )
+                      }
+                      style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: 11, color: "#a1a1aa", gridColumn: (sceneGraph.endBehavior ?? "stop_on_speech_end") === "cut_at_sec" ? "span 1" : "span 2" }}>
+                    If speech finishes early
+                    <select
+                      value={sceneGraph.endBehavior ?? "stop_on_speech_end"}
+                      onChange={(e) =>
+                        setSceneGraph((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                endBehavior: e.target.value as
+                                  | "stop_on_speech_end"
+                                  | "hold_until_target"
+                                  | "cut_at_sec",
+                              }
+                            : prev,
+                        )
+                      }
+                      style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                    >
+                      <option value="stop_on_speech_end">Cut right when avatar stops speaking</option>
+                      <option value="hold_until_target">Hold visual until target duration</option>
+                      <option value="cut_at_sec">Cut at exact second</option>
+                    </select>
+                  </label>
+                  {(sceneGraph.endBehavior ?? "stop_on_speech_end") === "cut_at_sec" && (
+                    <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                      Cut at (sec)
+                      <input
+                        type="number"
+                        min={2}
+                        max={180}
+                        value={sceneGraph.cutAtSec ?? 12}
+                        onChange={(e) =>
+                          setSceneGraph((prev) =>
+                            prev
+                              ? { ...prev, cutAtSec: Math.max(2, Number(e.target.value) || 12) }
+                              : prev,
+                          )
+                        }
+                        style={{ width: "100%", marginTop: 4, padding: 6, borderRadius: 6, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div style={{ display: "flex", gap: 12 }}>
               <button
                 type="button"
@@ -774,6 +930,9 @@ export default function ProjectStudioEditPage({
                 justifyContent: "space-between",
               }}
             >
+              {activeSegment?.audioUrl && !activeSegment.audioUrl.includes("sceneflow.local") && (
+                <audio ref={audioRef} src={activeSegment.audioUrl} preload="auto" />
+              )}
               {activeSegment?.brollMediaUrl && (
                 <video
                   ref={videoRef}
@@ -813,6 +972,7 @@ export default function ProjectStudioEditPage({
                         borderRadius: shape === "circle" ? "999px" : "12px",
                         border: "2px solid #818cf8",
                         background: "linear-gradient(135deg, #4f46e5, #18181b)",
+                        overflow: "hidden",
                         display: "grid",
                         placeItems: "center",
                         fontSize: 10,
@@ -825,7 +985,15 @@ export default function ProjectStudioEditPage({
                         right: pos.endsWith("right") ? 14 : undefined,
                       }}
                     >
-                      Avatar
+                      {avatarImageUrl ? (
+                        <img
+                          src={avatarImageUrl}
+                          alt="Avatar medallion"
+                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                        />
+                      ) : (
+                        "Avatar"
+                      )}
                     </div>
                   );
                 })()}
@@ -844,24 +1012,35 @@ export default function ProjectStudioEditPage({
               <div style={{ position: "relative", zIndex: 3, textAlign: "center", padding: "16px 8px" }}>
                 <div
                   dir={sceneGraph.rtl ? "rtl" : "ltr"}
+                  data-testid="preview-caption-chunk"
                   style={{
-                    display: "inline-block",
+                    display: "inline-flex",
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                    gap: "6px",
                     background: "rgba(9, 9, 11, 0.85)",
                     padding: "8px 14px",
-                    borderRadius: 8,
-                    fontSize: 20,
+                    borderRadius: 10,
+                    fontSize: 18,
                     fontWeight: 800,
-                    color: "#facc15",
+                    lineHeight: 1.3,
                   }}
                 >
-                  {activeWord || "..."}
+                  {activeCaptionChunk.words.length > 0 ? (
+                    activeCaptionChunk.words.map((w, idx) => (
+                      <span
+                        key={`${w}-${idx}`}
+                        style={{
+                          color: idx === activeCaptionChunk.activeIndex ? "#facc15" : "#ffffff",
+                        }}
+                      >
+                        {w}
+                      </span>
+                    ))
+                  ) : (
+                    <span style={{ color: "#a1a1aa" }}>...</span>
+                  )}
                 </div>
-                <p
-                  dir={sceneGraph.rtl ? "rtl" : "ltr"}
-                  style={{ fontSize: 13, color: "#e4e4e7", marginTop: 12 }}
-                >
-                  {activeSegment?.scriptText}
-                </p>
                 {activeSegment?.citations
                   ?.filter((c) => c.enabled && playheadMs >= c.startMs && playheadMs <= c.endMs)
                   .slice(0, 1)
@@ -885,7 +1064,7 @@ export default function ProjectStudioEditPage({
                   ))}
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ position: "relative", zIndex: 3, display: "flex", alignItems: "center", gap: 10 }}>
                 <button
                   type="button"
                   onClick={() => setPlaying((p) => !p)}
@@ -927,11 +1106,19 @@ export default function ProjectStudioEditPage({
                   padding: 16,
                   fontSize: 13,
                   display: "grid",
-                  gap: 6,
+                  gap: 8,
                 }}
               >
                 <div style={{ fontWeight: 700, color: "#34d399" }}>Latest Render Output</div>
-                <div style={{ wordBreak: "break-all", color: "#d4d4d8" }}>{latestRenderUrl}</div>
+                {!latestRenderUrl.includes("sceneflow.local") && (
+                  <video
+                    src={latestRenderUrl}
+                    controls
+                    playsInline
+                    style={{ width: "100%", maxHeight: 320, borderRadius: 8, background: "#000" }}
+                  />
+                )}
+                <div style={{ wordBreak: "break-all", color: "#d4d4d8", fontSize: 11 }}>{latestRenderUrl}</div>
                 {renderMeta && (
                   <div style={{ fontSize: 12, color: "#a1a1aa" }}>
                     Avatar GPU calls: {renderMeta.avatarCallsMade} · Lip-sync skipped: {renderMeta.lipSyncSkippedCount} · Remaining credits: {renderMeta.creditBalance}

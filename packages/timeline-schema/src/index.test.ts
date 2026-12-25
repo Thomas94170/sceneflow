@@ -1,4 +1,4 @@
-import { SceneGraphSchema } from "./index";
+import { resolveSegmentDurationMs, SceneGraphSchema } from "./index";
 
 describe("SceneGraphSchema", () => {
   it("validates a multilingual segmented scene graph with RTL and citations", () => {
@@ -55,5 +55,62 @@ describe("SceneGraphSchema", () => {
         segments: [],
       }),
     ).toThrow();
+  });
+
+  it("resolves auto, manual auto-extend, stop_on_speech_end, hold_until_target, and cut_at_sec", () => {
+    const autoIntro = resolveSegmentDurationMs({
+      role: "intro",
+      startMs: 0,
+      currentDurationMs: 3000,
+      speechDurationMs: 4000,
+      durationMode: "auto",
+    });
+    expect(autoIntro.durationMs).toBe(4300);
+    expect(autoIntro.warning).toBeUndefined();
+
+    const manualOver = resolveSegmentDurationMs({
+      role: "intro",
+      startMs: 0,
+      currentDurationMs: 3000,
+      speechDurationMs: 4000,
+      durationMode: "manual",
+      introDurationSec: 3,
+    });
+    expect(manualOver.durationMs).toBe(4300);
+    expect(manualOver.warning).toContain("Intro auto-extended");
+
+    const stopEarly = resolveSegmentDurationMs({
+      role: "body",
+      startMs: 4000,
+      currentDurationMs: 12000,
+      speechDurationMs: 16000,
+      durationMode: "manual",
+      targetDurationSec: 30,
+      endBehavior: "stop_on_speech_end",
+    });
+    expect(stopEarly.durationMs).toBe(16300);
+
+    const holdTarget = resolveSegmentDurationMs({
+      role: "body",
+      startMs: 4000,
+      currentDurationMs: 12000,
+      speechDurationMs: 16000,
+      durationMode: "manual",
+      targetDurationSec: 30,
+      endBehavior: "hold_until_target",
+    });
+    expect(holdTarget.durationMs).toBe(26000);
+
+    const cutAt25 = resolveSegmentDurationMs({
+      role: "body",
+      startMs: 4000,
+      currentDurationMs: 12000,
+      speechDurationMs: 16000,
+      durationMode: "manual",
+      targetDurationSec: 30,
+      endBehavior: "cut_at_sec",
+      cutAtSec: 25,
+    });
+    expect(cutAt25.durationMs).toBe(21000);
   });
 });
