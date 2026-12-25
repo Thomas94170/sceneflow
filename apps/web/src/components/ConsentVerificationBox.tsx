@@ -73,6 +73,13 @@ export function ConsentVerificationBox({
   }, [fetchChallenge]);
 
   useEffect(() => {
+    if (recording && videoPreviewRef.current && streamRef.current) {
+      videoPreviewRef.current.srcObject = streamRef.current;
+      void videoPreviewRef.current.play().catch(() => {});
+    }
+  }, [recording]);
+
+  useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -303,7 +310,7 @@ export function ConsentVerificationBox({
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-            <span style={{ color: "#a5b4fc", fontWeight: 600 }}>Read aloud on camera (5–15s):</span>
+            <span style={{ color: "#a5b4fc", fontWeight: 600 }}>Read aloud on camera (5–15s, code digit by digit):</span>
             <button
               type="button"
               onClick={() => void fetchChallenge()}
@@ -362,9 +369,18 @@ export function ConsentVerificationBox({
           {recording && (
             <video
               ref={videoPreviewRef}
+              autoPlay
               muted
               playsInline
-              style={{ width: "100%", maxHeight: 160, borderRadius: 8, marginTop: 8, background: "#000" }}
+              style={{
+                width: "100%",
+                maxHeight: 220,
+                borderRadius: 8,
+                marginTop: 8,
+                background: "#000",
+                objectFit: "cover",
+                transform: "scaleX(-1)",
+              }}
             />
           )}
         </div>
