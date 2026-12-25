@@ -116,6 +116,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       userId?: string;
       idempotencyKey?: string;
       title?: string;
+      appId?: string;
       briefText?: string;
       sourceUrl?: string;
       characterId?: string;
@@ -210,15 +211,16 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       }
       compiledSceneGraph = parsed.data;
     } else {
-      if (!body.characterId || (!body.briefText?.trim() && !body.sourceUrl?.trim())) {
+      if (!body.briefText?.trim() && !body.sourceUrl?.trim()) {
         return NextResponse.json(
-          { error: "characterId and either briefText or sourceUrl are required" },
+          { error: "Either briefText or sourceUrl is required" },
           { status: 400 },
         );
       }
+      const effectiveCharacterId = body.characterId?.trim() || "voiceover-default";
       const compiled = compileSceneGraphFromBrief({
         projectId,
-        characterId: body.characterId,
+        characterId: effectiveCharacterId,
         briefText: body.briefText ?? "",
         sourceUrl: body.sourceUrl?.trim() || undefined,
         language: body.language ?? "en",
@@ -229,6 +231,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       });
       compiledSceneGraph = {
         ...compiled.sceneGraph,
+        appId: body.appId?.trim() || undefined,
         durationMode: body.durationMode ?? "auto",
         targetDurationSec: body.targetDurationSec,
         introDurationSec: body.introDurationSec,
