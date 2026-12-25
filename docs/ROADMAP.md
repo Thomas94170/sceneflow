@@ -8,5 +8,6 @@
 | **Phase 4 : Collab Agence, Ingestion & Billing** | **S12–S15** | Review Frame.io-like + gate `approved`, Scheduler/Publish OAuth, Ingestion RSS/Notion/Slack/Webhooks (`Draft-first`), Stripe & Crédits | `12`, `13`, `14`, `15` |
 | **Phase 5 : Branchement APIs Réelles & Prod** | **S16** | Remplacement des stubs par **Modal/RunPod**, **OpenRouter**, **ElevenLabs**, **HeyGen** (`2x` crédits) et **Cloudflare R2** réel | `16` |
 | **Phase 5 : Connecteurs Production & Video Twin** | **S16** | **Ticket `04b` (Priorité immédiate) : Animated Video Avatar Twin** (Webcam + Upload, consentement parlé + 30s voix, clonage auto, lip-sync `LatentSync`/`SyncLabs` selon abo), **YouTube Analytics OAuth**, **OpenRouter Vision** & **Connecteurs Ingestion Production** | `04b`, `09b`, `09c`, `14b` |
+| **Phase 6 : Studio Timeline v2** | **S17** | Piste B-Roll multi-clips par seconde (`startSec`–`endSec`), recherche vidéos libres de droits (**Pexels / Pixabay**), éditeur libre de sources/citations timées, sous-titres `S/M/L/XL` déplaçables à la souris `(x%, y%)` et compositing FFmpeg complet (`Modal /compose`) | `17` |
 
 > **Règle d'exécution :** Aucun ticket n'est considéré terminé sans ses tests **Unitaires (Jest)**, **Intégration HTTP + DB bout-en-bout** (requêtes directes & tables adjacentes), et **E2E (Cypress)** quand une UI est touchée, avec CI verte.
