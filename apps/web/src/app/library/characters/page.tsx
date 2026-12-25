@@ -11,6 +11,8 @@ interface CharacterItem {
   name: string;
   baseImageUrl: string;
   pulidEmbeddingRef: string | null;
+  consentStatus?: "pending" | "verified" | "rejected";
+  consentType?: "video_declaration" | "signed_document" | null;
   voiceProviderConfig: {
     providerId?: string;
     language?: string;
@@ -315,12 +317,62 @@ export default function LibraryCharactersPage() {
               border: "1px solid #27272a",
               borderRadius: 10,
               padding: 16,
+              display: "flex",
+              alignItems: "center",
+              gap: 16,
             }}
           >
-            <div style={{ fontWeight: 700 }}>{c.name}</div>
-            <div style={{ fontSize: 12, color: "#a1a1aa" }}>
-              PuLID: {c.pulidEmbeddingRef} · Voice: {c.voiceProviderConfig.providerId} ({c.voiceProviderConfig.language})
+            <img
+              src={c.baseImageUrl}
+              alt={c.name}
+              style={{
+                width: 64,
+                height: 64,
+                borderRadius: 10,
+                objectFit: "cover",
+                border: "1px solid #3f3f46",
+                background: "#18181b",
+                flexShrink: 0,
+              }}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 700 }}>{c.name}</span>
+                {c.consentStatus === "verified" && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      background: "#064e3b",
+                      color: "#34d399",
+                      fontWeight: 600,
+                    }}
+                  >
+                    ✓ Consent Verified
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 4 }}>
+                PuLID: {c.pulidEmbeddingRef} · Voice: {c.voiceProviderConfig.providerId} ({c.voiceProviderConfig.language})
+              </div>
             </div>
+            <Link
+              href="/projects/new"
+              style={{
+                fontSize: 12,
+                padding: "8px 12px",
+                borderRadius: 8,
+                background: "#1e1b4b",
+                border: "1px solid #6366f1",
+                color: "#c7d2fe",
+                textDecoration: "none",
+                fontWeight: 600,
+                flexShrink: 0,
+              }}
+            >
+              Use in Video →
+            </Link>
           </div>
         ))}
       </div>
