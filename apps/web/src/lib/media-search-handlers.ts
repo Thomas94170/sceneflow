@@ -11,13 +11,15 @@ export interface StockMediaItem {
   url: string;
   thumbnailUrl?: string;
   durationSec: number;
-  source: "pexels" | "pixabay";
+  mediaType?: "video" | "image";
+  source: "pexels" | "pixabay" | "unsplash";
 }
 
 export interface MediaSearchDeps {
   db?: DrizzleDb;
   pexelsApiKey?: string;
   pixabayApiKey?: string;
+  unsplashAccessKey?: string;
   fetchFn?: typeof fetch;
   backoffMs?: number;
 }
@@ -64,8 +66,9 @@ export async function handleMediaSearch(req: Request, deps: MediaSearchDeps = {}
 
     const pexelsKey = deps.pexelsApiKey ?? process.env.PEXELS_API_KEY ?? "";
     const pixabayKey = deps.pixabayApiKey ?? process.env.PIXABAY_API_KEY ?? "";
+    const unsplashKey = deps.unsplashAccessKey ?? process.env.UNSPLASH_ACCESS_KEY ?? "";
 
-    if (!pexelsKey && !pixabayKey) {
+    if (!pexelsKey && !pixabayKey && !unsplashKey) {
       return NextResponse.json(
         {
           items: DEMO_FALLBACK_CLIPS,
@@ -133,6 +136,37 @@ export async function handleMediaSearch(req: Request, deps: MediaSearchDeps = {}
             url: videoUrl,
             durationSec: h.duration ?? 10,
             source: "pixabay",
+          });
+        }
+      }
+    }
+
+    if (unsplashKey && (provider === "all" || provider === "unsplash")) {
+      const res = await fetchWithBoundedRetry(
+        `https://api.unsplash.com/search/photos?query=${searchQ}&per_page=6`,
+        {
+          headers: { Authorization: `Client-ID ${unsplashKey}` },
+        },
+        { fetchFn: deps.fetchFn, backoffMs: deps.backoffMs },
+      );
+      const data = (await res.json()) as {
+        results?: Array<{
+          id: string;
+          alt_description?: string | null;
+          urls?: { regular?: string; small?: string };
+        }>;
+      };
+      for (const p of data.results ?? []) {
+        const imgUrl = p.urls?.regular ?? p.urls?.small;
+        if (imgUrl) {
+          items.push({
+            id: `unsplash-${p.id}`,
+            title: p.alt_description ? `Unsplash: ${p.alt_description.slice(0, 40)}` : `Unsplash Photo #${p.id}`,
+            url: imgUrl,
+            thumbnailUrl: p.urls?.small,
+            durationSec: 5,
+            mediaType: "image",
+            source: "unsplash",
           });
         }
       }

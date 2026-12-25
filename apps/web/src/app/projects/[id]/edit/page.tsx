@@ -58,7 +58,7 @@ export default function ProjectStudioEditPage({
   const [draggingCaption, setDraggingCaption] = useState(false);
   const [stockQuery, setStockQuery] = useState("");
   const [stockResults, setStockResults] = useState<
-    Array<{ id: string; title: string; url: string; durationSec: number; source: "pexels" | "pixabay" }>
+    Array<{ id: string; title: string; url: string; durationSec: number; source: "pexels" | "pixabay" | "unsplash" }>
   >([]);
   const [searchingStock, setSearchingStock] = useState(false);
   const [showAddSource, setShowAddSource] = useState(false);
@@ -131,7 +131,7 @@ export default function ProjectStudioEditPage({
       });
       const res = await fetch(`/api/media/search?${qs.toString()}`);
       const data = (await res.json()) as {
-        items?: Array<{ id: string; title: string; url: string; durationSec: number; source: "pexels" | "pixabay" }>;
+        items?: Array<{ id: string; title: string; url: string; durationSec: number; source: "pexels" | "pixabay" | "unsplash" }>;
       };
       setStockResults(data.items ?? []);
     } catch {
@@ -968,7 +968,7 @@ export default function ProjectStudioEditPage({
                           addBrollTrackClip({
                             url: item.url,
                             title: item.title,
-                            source: item.source,
+                            source: item.source === "unsplash" ? "upload" : item.source,
                             durationSec: item.durationSec,
                           })
                         }

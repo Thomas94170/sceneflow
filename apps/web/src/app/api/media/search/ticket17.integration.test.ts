@@ -40,7 +40,7 @@ describe("Ticket 17 — Stock Media Search (Pexels/Pixabay) & Guardrails", () =>
   it("returns demo fallback stock clips when Pexels and Pixabay keys are empty", async () => {
     const res = await handleMediaSearch(
       new Request(`http://localhost/api/media/search?workspaceId=${wsId}&userId=stock_owner&q=studio`),
-      { db, pexelsApiKey: "", pixabayApiKey: "" },
+      { db, pexelsApiKey: "", pixabayApiKey: "", unsplashAccessKey: "" },
     );
     expect(res.status).toBe(200);
     const data = (await res.json()) as {
@@ -76,6 +76,20 @@ describe("Ticket 17 — Stock Media Search (Pexels/Pixabay) & Guardrails", () =>
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
+      if (url.includes("api.unsplash.com")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: "u1",
+                alt_description: "Modern studio setup",
+                urls: { regular: "https://images.unsplash.com/photo-1.jpg", small: "https://images.unsplash.com/photo-1-sm.jpg" },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       return new Response(
         JSON.stringify({
           hits: [
@@ -97,6 +111,7 @@ describe("Ticket 17 — Stock Media Search (Pexels/Pixabay) & Guardrails", () =>
         db,
         pexelsApiKey: "pk_test",
         pixabayApiKey: "px_test",
+        unsplashAccessKey: "un_test",
         fetchFn: mockFetch,
         backoffMs: 0,
       },
@@ -110,6 +125,7 @@ describe("Ticket 17 — Stock Media Search (Pexels/Pixabay) & Guardrails", () =>
     expect(data.mode).toBe("live");
     expect(data.items.some((i) => i.source === "pexels")).toBe(true);
     expect(data.items.some((i) => i.source === "pixabay")).toBe(true);
+    expect(data.items.some((i) => i.source === "unsplash")).toBe(true);
   });
 
   it("enforces 429 rate limiting on media search", async () => {
