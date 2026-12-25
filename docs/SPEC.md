@@ -5,7 +5,7 @@ Creators, agencies, newsrooms, and B2B teams struggle to scale video production 
 
 ## Solution
 **SceneFlow** (*"AI Video Studio That Learns"*) is an English-first, multilingual AI video growth platform with zero fixed GPU cost at launch (serverless open-weight models behind a `ProviderRouter` ready for premium APIs):
-1. Consistent synthetic avatars (`Flux.1 + PuLID`) & multilingual TTS (`Fish Speech / CosyVoice2 / Kokoro`) with RTL support (`dir="rtl"`).
+1. **Animated Video Avatar Twin (Primary — Argil.ai-style)** & synthetic fallback (`Flux.1 + PuLID`): users record via guided webcam (teleprompter: ~5s spoken consent phrase + ≥30s natural speech, total 20s–90s, max 150 MB) or upload `.mp4/.mov/.webm`. FFmpeg extracts audio for automatic multilingual voice cloning (`Fish Speech / CosyVoice2` on Modal, or `ElevenLabs` on paid tiers), while `ProviderRouter` routes video-to-video lip-sync by subscription tier (`LatentSync / MuseTalk` on Modal for standard plans → `SyncLabs / HeyGen / Tavus` for Pro/Agency plans). RTL (`dir="rtl"`) supported.
 2. Segmented Scene Graph (`intro` 0–3s vs `body`) enabling 1-click A/B hook rendering without re-rendering the full video.
 3. Retention curve overlaid on the timeline (YouTube OAuth via encrypted `workspace_integrations` + J+1/J+3/J+7 sync, and OpenRouter Vision screenshot extraction with editable preview) feeding explicit, editable rules back into the `Director`.
 4. Automated fact-checking (`Brave Search API` + `pgvector` RAG) with toggleable on-screen citation overlays.
