@@ -186,6 +186,7 @@ export async function handleCreateCheckoutSession(req: Request, deps: BillingDep
             const envPriceId = process.env[`STRIPE_PRICE_ID_${plan.toUpperCase()}`];
             const session = await stripe.checkout.sessions.create({
               mode: "subscription",
+              managed_payments: { enabled: false },
               line_items: [
                 envPriceId
                   ? { price: envPriceId, quantity: 1 }
@@ -469,6 +470,7 @@ export async function handleRegisterCheckout(req: Request, deps: BillingDeps = {
       () =>
         stripe.checkout.sessions.create({
           mode: "subscription",
+          managed_payments: { enabled: false },
           customer_email: email,
           line_items: [lineItem],
           success_url: `${origin}/signup/success?session_id={CHECKOUT_SESSION_ID}`,
