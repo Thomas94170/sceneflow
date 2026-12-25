@@ -104,22 +104,24 @@ export async function runSegmentedRenderJob(
       continue;
     }
 
+    const useOriginalBrollAudio =
+      Boolean(segment.brollMediaUrl) && segment.backgroundAudioMode === "original_only";
+
     const shouldSkipLipSync =
       segment.skipLipSyncOnFullBroll ||
       segment.avatarOverlay?.enabled === false ||
-      segment.backgroundAudioMode === "original_only";
+      useOriginalBrollAudio;
 
-    const voice =
-      segment.backgroundAudioMode === "original_only"
-        ? { audioUrl: segment.audioUrl ?? "", durationMs: segment.endMs - segment.startMs }
-        : await withBoundedRetry(
-            () =>
-              voiceProvider.synthesize({
-                text: segment.scriptText,
-                language: input.sceneGraph.language,
-              }),
-            retryOpts,
-          );
+    const voice = useOriginalBrollAudio
+      ? { audioUrl: segment.audioUrl ?? "", durationMs: segment.endMs - segment.startMs }
+      : await withBoundedRetry(
+          () =>
+            voiceProvider.synthesize({
+              text: segment.scriptText,
+              language: input.sceneGraph.language,
+            }),
+          retryOpts,
+        );
 
     if (voice.audioUrl) checkpoint.generatedUrls.push(voice.audioUrl);
 
