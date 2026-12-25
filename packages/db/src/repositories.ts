@@ -153,12 +153,29 @@ export async function markConsentChallengeUsed(db: DrizzleDb, challengeId: strin
   return updated ?? null;
 }
 
+export async function countVideoTwinsInWorkspace(db: DrizzleDb, workspaceId: string): Promise<number> {
+  const rows = await db
+    .select({ id: schema.libraryCharacters.id })
+    .from(schema.libraryCharacters)
+    .where(
+      and(
+        eq(schema.libraryCharacters.workspaceId, workspaceId),
+        eq(schema.libraryCharacters.avatarType, "video_twin"),
+      ),
+    );
+  return rows.length;
+}
+
 export async function createCharacter(
   db: DrizzleDb,
   input: {
     workspaceId: string;
     name: string;
+    avatarType?: "video_twin" | "synthetic_photo";
     baseImageUrl: string;
+    referenceVideoUrl?: string | null;
+    extractedVoiceRefUrl?: string | null;
+    consentTranscript?: string | null;
     pulidEmbeddingRef?: string | null;
     voiceProviderConfig?: Record<string, unknown>;
     consentVerificationUrl?: string | null;
@@ -175,7 +192,11 @@ export async function createCharacter(
     .values({
       workspaceId: input.workspaceId,
       name: input.name,
+      avatarType: input.avatarType ?? "synthetic_photo",
       baseImageUrl: input.baseImageUrl,
+      referenceVideoUrl: input.referenceVideoUrl ?? null,
+      extractedVoiceRefUrl: input.extractedVoiceRefUrl ?? null,
+      consentTranscript: input.consentTranscript ?? null,
       pulidEmbeddingRef: input.pulidEmbeddingRef ?? null,
       voiceProviderConfig: input.voiceProviderConfig ?? {},
       consentVerificationUrl: input.consentVerificationUrl ?? null,

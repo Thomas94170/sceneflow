@@ -18,12 +18,14 @@ CREATE TABLE IF NOT EXISTS workspaces (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
   playbook_type TEXT NOT NULL CHECK (playbook_type IN ('creator', 'agency', 'newsroom', 'business')),
+  plan_tier TEXT NOT NULL DEFAULT 'starter' CHECK (plan_tier IN ('starter', 'growth', 'agency')),
   brand_kit_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   credit_balance INTEGER NOT NULL DEFAULT 0 CHECK (credit_balance >= 0),
   auto_render_monthly_cap INTEGER NOT NULL DEFAULT 10 CHECK (auto_render_monthly_cap >= 0),
   c2pa_enabled BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS plan_tier TEXT NOT NULL DEFAULT 'starter';
 
 -- 2. Workspace Members (RBAC)
 CREATE TABLE IF NOT EXISTS workspace_members (
@@ -35,17 +37,25 @@ CREATE TABLE IF NOT EXISTS workspace_members (
   UNIQUE (workspace_id, user_id)
 );
 
--- 3. Library Characters (Synthetic Personas + Voice Config)
+-- 3. Library Characters (Synthetic Personas & Animated Video Twins)
 CREATE TABLE IF NOT EXISTS library_characters (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
+  avatar_type TEXT NOT NULL DEFAULT 'synthetic_photo' CHECK (avatar_type IN ('video_twin', 'synthetic_photo')),
   base_image_url TEXT NOT NULL,
+  reference_video_url TEXT,
+  extracted_voice_ref_url TEXT,
+  consent_transcript TEXT,
   pulid_embedding_ref TEXT,
   voice_provider_config JSONB NOT NULL DEFAULT '{}'::jsonb,
   consent_verification_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE library_characters ADD COLUMN IF NOT EXISTS avatar_type TEXT NOT NULL DEFAULT 'synthetic_photo';
+ALTER TABLE library_characters ADD COLUMN IF NOT EXISTS reference_video_url TEXT;
+ALTER TABLE library_characters ADD COLUMN IF NOT EXISTS extracted_voice_ref_url TEXT;
+ALTER TABLE library_characters ADD COLUMN IF NOT EXISTS consent_transcript TEXT;
 
 -- 4. Director Learned & Manual Rules
 CREATE TABLE IF NOT EXISTS director_rules (

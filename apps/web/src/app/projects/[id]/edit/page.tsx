@@ -48,7 +48,15 @@ export default function ProjectStudioEditPage({
   const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [variants, setVariants] = useState<VariantRecord[]>([]);
-  const [characters, setCharacters] = useState<Array<{ id: string; name: string; baseImageUrl: string }>>([]);
+  const [characters, setCharacters] = useState<
+    Array<{
+      id: string;
+      name: string;
+      avatarType?: "video_twin" | "synthetic_photo";
+      baseImageUrl: string;
+      referenceVideoUrl?: string | null;
+    }>
+  >([]);
   const [sceneGraph, setSceneGraph] = useState<SceneGraph | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playheadMs, setPlayheadMs] = useState(0);
@@ -312,14 +320,24 @@ export default function ProjectStudioEditPage({
     }
   }, [playheadMs, playing, activeBrollUrl, activeBrollClip, activeSegment]);
 
-  const avatarImageUrl = useMemo(() => {
+  const activeCharacter = useMemo(() => {
     if (!characters.length) return null;
     const match = sceneGraph?.characterId
       ? characters.find((c) => c.id === sceneGraph.characterId)
       : undefined;
-    const realFallback = characters.find((c) => !c.baseImageUrl.includes("sceneflow.local"));
-    return (match ?? realFallback ?? characters[0])?.baseImageUrl ?? null;
+    if (match) return match;
+    return (
+      characters.find((c) => Boolean(c.referenceVideoUrl)) ??
+      characters.find((c) => !c.baseImageUrl.includes("sceneflow.local")) ??
+      characters[0] ??
+      null
+    );
   }, [characters, sceneGraph?.characterId]);
+
+  const avatarImageUrl = useMemo(() => {
+    if (!activeCharacter) return null;
+    return activeCharacter.baseImageUrl;
+  }, [activeCharacter]);
 
   useEffect(() => {
     const audioEl = audioRef.current;
@@ -1294,7 +1312,17 @@ export default function ProjectStudioEditPage({
                         right: pos.endsWith("right") ? 14 : undefined,
                       }}
                     >
-                      {avatarImageUrl ? (
+                      {activeCharacter?.referenceVideoUrl ? (
+                        <video
+                          data-testid="preview-avatar-video"
+                          src={activeCharacter.referenceVideoUrl}
+                          autoPlay
+                          loop
+                          muted
+                          playsInline
+                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                        />
+                      ) : avatarImageUrl ? (
                         <img
                           src={avatarImageUrl}
                           alt="Avatar medallion"

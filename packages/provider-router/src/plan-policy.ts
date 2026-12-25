@@ -28,6 +28,12 @@ export interface PlanExecutionPolicy {
   usingByok: boolean;
 }
 
+export function maxVideoTwinsForPlan(planTier: PlanTier): number {
+  if (planTier === "agency") return 20;
+  if (planTier === "growth") return 2;
+  return 0;
+}
+
 export function resolvePlanExecutionPolicy(input: {
   planTier: PlanTier;
   requestedVoiceEngine?: VoiceEngine;
