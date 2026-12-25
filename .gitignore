@@ -13,5 +13,7 @@ __pycache__/
 apps/web/cypress/screenshots/
 apps/web/cypress/videos/
 .sceneflow-uploads/
+services/gpu-inference/.venv/
 .sceneflow-db/
 .sceneflow-uploads/
+services/gpu-inference/.venv/
