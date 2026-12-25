@@ -1887,6 +1887,7 @@ export default function ProjectStudioEditPage({
                   <video
                     src={latestRenderUrl}
                     controls
+                    autoPlay
                     playsInline
                     style={{ width: "100%", maxHeight: 320, borderRadius: 8, background: "#000" }}
                   />
@@ -1897,6 +1898,69 @@ export default function ProjectStudioEditPage({
                     Avatar GPU calls: {renderMeta.avatarCallsMade} · Lip-sync skipped: {renderMeta.lipSyncSkippedCount} · Remaining credits: {renderMeta.creditBalance}
                   </div>
                 )}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingTop: 4 }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!selected) return;
+                      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/approve`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          workspaceId: selected.workspaceId,
+                          userId: selected.userId,
+                        }),
+                      });
+                      if (res.ok) {
+                        setProject((p) => (p ? { ...p, status: "approved" } : p));
+                        setStatus({
+                          type: "ok",
+                          text: "Video approved! You can continue editing cuts, images, avatar timing, and sources.",
+                        });
+                      }
+                    }}
+                    style={{
+                      padding: "7px 14px",
+                      borderRadius: 999,
+                      border: "none",
+                      background: project?.status === "approved" ? "#065f46" : "#10b981",
+                      color: project?.status === "approved" ? "#d1fae5" : "#09090b",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {project?.status === "approved" ? "✓ Video Approved" : "✓ Approve Video"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!selected) return;
+                      const qs = new URLSearchParams({
+                        workspaceId: selected.workspaceId,
+                        userId: selected.userId,
+                      });
+                      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}?${qs.toString()}`, {
+                        method: "DELETE",
+                      });
+                      if (res.ok) {
+                        window.location.href = "/dashboard";
+                      }
+                    }}
+                    style={{
+                      padding: "7px 14px",
+                      borderRadius: 999,
+                      border: "1px solid #7f1d1d",
+                      background: "transparent",
+                      color: "#fca5a5",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ✕ Discard Draft
+                  </button>
+                </div>
               </div>
             )}
 

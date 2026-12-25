@@ -11,13 +11,7 @@ import {
   type StarterTemplate,
 } from "@/lib/apps-catalog";
 import { readClientSession } from "@/lib/client-session";
-
 import type { HydratedTemplate } from "@/lib/templates-handlers";
-
-interface AvatarOption {
-  id: string;
-  name: string;
-}
 
 function PromptHubContent() {
   const router = useRouter();
@@ -36,14 +30,12 @@ function PromptHubContent() {
   );
   const [durationMode, setDurationMode] = useState<"auto" | "manual">("auto");
   const [targetDurationSec, setTargetDurationSec] = useState<number>(30);
-  const [characterId, setCharacterId] = useState<string>("");
   const [generateAbHooks, setGenerateAbHooks] = useState<boolean>(true);
   const [configOpen, setConfigOpen] = useState(false);
 
   const [workspaceId, setWorkspaceId] = useState("");
   const [userId, setUserId] = useState("");
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
-  const [avatars, setAvatars] = useState<AvatarOption[]>([]);
   const [liveTemplates, setLiveTemplates] = useState<HydratedTemplate[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,15 +94,6 @@ function PromptHubContent() {
             if (typeof b?.creditBalance === "number") setCreditBalance(b.creditBalance);
           })
           .catch(() => {});
-
-        fetch(`/api/library/characters?${qs.toString()}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((c: { characters?: AvatarOption[] } | null) => {
-            const chars = c?.characters ?? [];
-            setAvatars(chars);
-            if (chars[0]) setCharacterId(chars[0].id);
-          })
-          .catch(() => {});
       })
       .catch(() => {});
   }, []);
@@ -157,9 +140,10 @@ function PromptHubContent() {
           userId,
           title: derivedTitle,
           appId: currentApp.id,
+          useAiScript: true,
+          generateAbHooks,
           briefText: isUrl ? `Create a video summarizing: ${trimmed}` : trimmed,
           sourceUrl: isUrl ? trimmed : undefined,
-          characterId: characterId || undefined,
           backgroundVideoUrl: backgroundVideoUrl || undefined,
           aspectRatio,
           durationMode,
@@ -186,7 +170,7 @@ function PromptHubContent() {
     matchingTemplates.length >= 2 ? matchingTemplates : STARTER_TEMPLATES.slice(0, 4);
 
   const activeConfigCount =
-    1 + (characterId ? 1 : 0) + (durationMode === "manual" ? 1 : 0) + (generateAbHooks ? 1 : 0);
+    1 + (durationMode === "manual" ? 1 : 0) + (generateAbHooks ? 1 : 0);
 
   return (
     <div
@@ -406,22 +390,6 @@ function PromptHubContent() {
                   >
                     <option value="9:16">9:16 Vertical (Reels / TikTok)</option>
                     <option value="16:9">16:9 Landscape (YouTube)</option>
-                  </select>
-                </label>
-
-                <label style={{ display: "grid", gap: 6, fontSize: 12 }}>
-                  <span style={{ color: "#a1a1aa", fontWeight: 600 }}>Avatar</span>
-                  <select
-                    value={characterId}
-                    onChange={(e) => setCharacterId(e.target.value)}
-                    style={selectStyle}
-                  >
-                    <option value="">None (Voiceover only)</option>
-                    {avatars.map((av) => (
-                      <option key={av.id} value={av.id}>
-                        {av.name}
-                      </option>
-                    ))}
                   </select>
                 </label>
 

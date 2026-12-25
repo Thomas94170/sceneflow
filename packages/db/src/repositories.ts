@@ -1491,3 +1491,20 @@ export async function deleteUserFileRecord(
 
   return deleted.length > 0;
 }
+
+export async function deleteProjectById(
+  db: DrizzleDb,
+  workspaceId: string,
+  projectId: string,
+): Promise<boolean> {
+  const deleted = await db
+    .delete(schema.projects)
+    .where(
+      and(
+        eq(schema.projects.id, projectId),
+        eq(schema.projects.workspaceId, workspaceId),
+      ),
+    )
+    .returning({ id: schema.projects.id });
+  return deleted.length > 0;
+}
