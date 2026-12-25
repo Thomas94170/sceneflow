@@ -4,8 +4,6 @@ Deploy with: modal deploy services/gpu-inference/modal_app.py
 Exposes /tts, /lip-sync, /character-sheet, and /health matching @sceneflow/provider-router.
 """
 
-from __future__ import annotations
-
 import io
 import os
 import subprocess
@@ -94,7 +92,7 @@ def _probe_duration_ms(media_path: str) -> int:
 )
 @modal.asgi_app()
 def fastapi_app():
-    from fastapi import Depends, FastAPI, Header, HTTPException
+    from fastapi import Depends, FastAPI, Header, HTTPException, Request
     from pydantic import BaseModel
 
     api = FastAPI(title="SceneFlow GPU Inference")
@@ -123,7 +121,8 @@ def fastapi_app():
         return {"ok": True, "service": "sceneflow-gpu-inference"}
 
     @api.post("/tts", dependencies=[Depends(verify_bearer)])
-    async def synthesize_tts(req: TtsRequest):
+    async def synthesize_tts(request: Request):
+        req = TtsRequest.model_validate(await request.json())
         import edge_tts
 
         voice = VOICE_BY_LANG.get(req.language.lower(), VOICE_BY_LANG["en"])
@@ -149,7 +148,8 @@ def fastapi_app():
         return {"audioUrl": audio_url, "durationMs": duration_ms}
 
     @api.post("/lip-sync", dependencies=[Depends(verify_bearer)])
-    async def render_lip_sync(req: LipSyncRequest):
+    async def render_lip_sync(request: Request):
+        req = LipSyncRequest.model_validate(await request.json())
         import httpx
         from PIL import Image
 
@@ -224,7 +224,8 @@ def fastapi_app():
         return {"videoUrl": video_url}
 
     @api.post("/character-sheet", dependencies=[Depends(verify_bearer)])
-    async def generate_character_sheet(req: CharacterSheetRequest):
+    async def generate_character_sheet(request: Request):
+        _ = CharacterSheetRequest.model_validate(await request.json())
         from PIL import Image, ImageDraw
 
         # Generates a clean placeholder studio portrait uploaded to R2;
