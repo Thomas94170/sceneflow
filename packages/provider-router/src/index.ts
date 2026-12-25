@@ -28,6 +28,7 @@ export interface CharacterImageProvider {
 
 export interface AvatarRenderInput {
   characterBaseImageUrl: string;
+  referenceVideoUrl?: string;
   pulidEmbeddingRef?: string;
   audioUrl: string;
   targetDurationSec?: number;

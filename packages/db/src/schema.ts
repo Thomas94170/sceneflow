@@ -70,7 +70,14 @@ export const libraryCharacters = pgTable("library_characters", {
     .notNull()
     .references(() => workspaces.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
+  avatarType: text("avatar_type")
+    .$type<"video_twin" | "synthetic_photo">()
+    .notNull()
+    .default("synthetic_photo"),
   baseImageUrl: text("base_image_url").notNull(),
+  referenceVideoUrl: text("reference_video_url"),
+  extractedVoiceRefUrl: text("extracted_voice_ref_url"),
+  consentTranscript: text("consent_transcript"),
   pulidEmbeddingRef: text("pulid_embedding_ref"),
   voiceProviderConfig: jsonb("voice_provider_config").notNull().default({}),
   consentVerificationUrl: text("consent_verification_url"),

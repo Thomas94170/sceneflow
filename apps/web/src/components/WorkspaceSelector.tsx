@@ -8,12 +8,14 @@ export interface SelectedWorkspace {
   workspaceId: string;
   workspaceName: string;
   userId: string;
+  planTier?: "starter" | "growth" | "agency";
 }
 
 interface WorkspaceOption {
   id: string;
   name: string;
   playbookType: string;
+  planTier?: "starter" | "growth" | "agency";
   userId: string;
 }
 
@@ -64,6 +66,7 @@ export function WorkspaceSelector({ onSelect }: WorkspaceSelectorProps) {
           workspaceId: preferred.id,
           workspaceName: preferred.name,
           userId: preferred.userId,
+          planTier: preferred.planTier,
         });
       } else {
         setSelectedWorkspaceId("");
@@ -171,7 +174,7 @@ export function WorkspaceSelector({ onSelect }: WorkspaceSelectorProps) {
             const found = workspaces.find((w) => w.id === id) ?? null;
             if (found) {
               saveClientSession({ workspaceId: found.id, workspaceName: found.name, userId: found.userId });
-              onSelect({ workspaceId: found.id, workspaceName: found.name, userId: found.userId });
+              onSelect({ workspaceId: found.id, workspaceName: found.name, userId: found.userId, planTier: found.planTier });
             } else {
               onSelect(null);
             }

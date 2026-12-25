@@ -7,11 +7,18 @@ import { isValidUuid } from "./validation";
 
 export const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
 export const MAX_VIDEO_DURATION_SEC = 180; // 3 minutes
-const ALLOWED_EXTENSIONS_BY_PURPOSE: Record<"video" | "photo" | "audio" | "consent", Set<string>> = {
+export const MAX_AVATAR_CALIBRATION_BYTES = 150 * 1024 * 1024; // 150 MB
+export const MIN_AVATAR_CALIBRATION_DURATION_SEC = 20;
+export const MAX_AVATAR_CALIBRATION_DURATION_SEC = 90;
+const ALLOWED_EXTENSIONS_BY_PURPOSE: Record<
+  "video" | "photo" | "audio" | "consent" | "avatar_calibration",
+  Set<string>
+> = {
   video: new Set(["mp4", "mov", "webm"]),
   photo: new Set(["png", "jpg", "jpeg", "webp"]),
   audio: new Set(["mp3", "wav", "m4a", "ogg"]),
   consent: new Set(["mp4", "mov", "webm", "pdf", "png", "jpg", "jpeg"]),
+  avatar_calibration: new Set(["mp4", "mov", "webm"]),
 };
 
 export interface PresignDeps {
@@ -27,7 +34,7 @@ export async function handlePresignUpload(req: Request, deps: PresignDeps = {}) 
     const body = (await req.json()) as {
       workspaceId?: string;
       userId?: string;
-      purpose?: "video" | "photo" | "audio" | "consent";
+      purpose?: "video" | "photo" | "audio" | "consent" | "avatar_calibration";
       fileName?: string;
       contentType?: string;
       fileSizeBytes?: number;
@@ -52,18 +59,32 @@ export async function handlePresignUpload(req: Request, deps: PresignDeps = {}) 
       );
     }
 
+    const maxBytes =
+      purpose === "avatar_calibration" ? MAX_AVATAR_CALIBRATION_BYTES : MAX_VIDEO_UPLOAD_BYTES;
+    const maxMbLabel = purpose === "avatar_calibration" ? "150 MB" : "100 MB";
     if (
       typeof body.fileSizeBytes !== "number" ||
       body.fileSizeBytes <= 0 ||
-      body.fileSizeBytes > MAX_VIDEO_UPLOAD_BYTES
+      body.fileSizeBytes > maxBytes
     ) {
       return NextResponse.json(
-        { error: "Video file size must be between 1 byte and 100 MB" },
+        { error: `Video file size must be between 1 byte and ${maxMbLabel}` },
         { status: 400 },
       );
     }
 
-    if (
+    if (purpose === "avatar_calibration") {
+      if (
+        typeof body.durationSec === "number" &&
+        (body.durationSec < MIN_AVATAR_CALIBRATION_DURATION_SEC ||
+          body.durationSec > MAX_AVATAR_CALIBRATION_DURATION_SEC)
+      ) {
+        return NextResponse.json(
+          { error: "Avatar calibration video must be between 20s and 90s" },
+          { status: 400 },
+        );
+      }
+    } else if (
       typeof body.durationSec === "number" &&
       (body.durationSec < 0 || body.durationSec > MAX_VIDEO_DURATION_SEC)
     ) {

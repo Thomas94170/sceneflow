@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ConsentVerificationBox, type VerifiedConsentAudit } from "@/components/ConsentVerificationBox";
 import { MediaDropzone } from "@/components/MediaDropzone";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
@@ -9,7 +9,11 @@ import { WorkspaceSelector, type SelectedWorkspace } from "@/components/Workspac
 interface CharacterItem {
   id: string;
   name: string;
+  avatarType?: "video_twin" | "synthetic_photo";
   baseImageUrl: string;
+  referenceVideoUrl?: string | null;
+  extractedVoiceRefUrl?: string | null;
+  consentTranscript?: string | null;
   pulidEmbeddingRef: string | null;
   consentStatus?: "pending" | "verified" | "rejected";
   consentType?: "video_declaration" | "signed_document" | null;
@@ -17,6 +21,7 @@ interface CharacterItem {
     providerId?: string;
     language?: string;
     previewAudioUrl?: string;
+    extractedFromVideo?: boolean;
   };
 }
 
@@ -35,18 +40,45 @@ const APPEARANCE_PRESETS = [
   },
 ];
 
+const MAX_CALIBRATION_BYTES = 150 * 1024 * 1024;
+const MIN_CALIBRATION_SEC = 20;
+const MAX_CALIBRATION_SEC = 90;
+
 export default function LibraryCharactersPage() {
   const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [characters, setCharacters] = useState<CharacterItem[]>([]);
-  const [mode, setMode] = useState<"synthetic" | "real">("synthetic");
+  const [mode, setMode] = useState<"video_twin" | "synthetic" | "real">("video_twin");
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [language, setLanguage] = useState("fr");
+  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  // Video Twin calibration state
+  const [captureMethod, setCaptureMethod] = useState<"webcam" | "upload">("webcam");
+  const [referenceVideoUrl, setReferenceVideoUrl] = useState("");
+  const [calibrationDurationSec, setCalibrationDurationSec] = useState<number | null>(null);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [uploadingCalibration, setUploadingCalibration] = useState(false);
+
+  // Webcam MediaRecorder state
+  const [recording, setRecording] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Legacy real photo+voice fallback
   const [realPhotoUrl, setRealPhotoUrl] = useState("");
   const [realVoiceRefUrl, setRealVoiceRefUrl] = useState("");
   const [consentAudit, setConsentAudit] = useState<VerifiedConsentAudit | null>(null);
-  const [language, setLanguage] = useState("en");
-  const [loading, setLoading] = useState(false);
-  const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  const planTier = selected?.planTier ?? "starter";
+  const isVideoTwinUnlocked = planTier === "growth" || planTier === "agency";
+
+  const consentPhrase = `Je soussigné(e) ${name.trim() || "[Votre Nom]"}, autorise SceneFlow à créer mon jumeau vidéo et vocal.`;
 
   useEffect(() => {
     if (!selected) {
@@ -67,11 +99,177 @@ export default function LibraryCharactersPage() {
       });
   }, [selected]);
 
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  async function uploadCalibrationBlob(blob: Blob, fileName: string, durationSec: number) {
+    if (!selected) return;
+    setUploadingCalibration(true);
+    setStatus(null);
+    try {
+      const presignRes = await fetch("/api/uploads/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: selected.workspaceId,
+          userId: selected.userId,
+          purpose: "avatar_calibration",
+          fileName,
+          contentType: blob.type || "video/webm",
+          fileSizeBytes: blob.size,
+          durationSec,
+        }),
+      });
+      const presignData = (await presignRes.json()) as {
+        uploadUrl?: string;
+        publicUrl?: string;
+        error?: string;
+      };
+      if (!presignRes.ok || !presignData.uploadUrl || !presignData.publicUrl) {
+        setStatus({ type: "error", text: presignData.error ?? "Presign failed" });
+        return;
+      }
+
+      const putRes = await fetch(presignData.uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": blob.type || "video/webm" },
+        body: blob,
+      });
+      if (!putRes.ok) {
+        setStatus({ type: "error", text: "Upload failed" });
+        return;
+      }
+
+      setReferenceVideoUrl(presignData.publicUrl);
+      setCalibrationDurationSec(durationSec);
+      setStatus({
+        type: "ok",
+        text: `Calibration video uploaded (${Math.round(durationSec)}s). Voice track ready for extraction.`,
+      });
+    } catch {
+      setStatus({ type: "error", text: "Network error uploading calibration video." });
+    } finally {
+      setUploadingCalibration(false);
+    }
+  }
+
+  async function startWebcamRecording() {
+    if (!selected || recording) return;
+    setStatus(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      streamRef.current = stream;
+      if (webcamVideoRef.current) {
+        webcamVideoRef.current.srcObject = stream;
+      }
+      chunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      const startedAt = Date.now();
+      setElapsedSec(0);
+      setRecording(true);
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      recorder.onstop = () => {
+        const durationSec = Math.round((Date.now() - startedAt) / 1000);
+        stream.getTracks().forEach((t) => t.stop());
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        setRecording(false);
+        if (durationSec < MIN_CALIBRATION_SEC) {
+          setStatus({
+            type: "error",
+            text: `Enregistrement trop court (${durationSec}s). Minimum requis : ${MIN_CALIBRATION_SEC}s.`,
+          });
+          return;
+        }
+        const blob = new Blob(chunksRef.current, { type: "video/webm" });
+        void uploadCalibrationBlob(blob, `webcam-twin-${Date.now()}.webm`, durationSec);
+      };
+
+      recorder.start(500);
+      timerRef.current = setInterval(() => {
+        const sec = Math.floor((Date.now() - startedAt) / 1000);
+        setElapsedSec(sec);
+        if (sec >= MAX_CALIBRATION_SEC && mediaRecorderRef.current?.state === "recording") {
+          mediaRecorderRef.current.stop();
+        }
+      }, 250);
+    } catch {
+      setStatus({ type: "error", text: "Impossible d'accéder à la webcam ou au micro." });
+    }
+  }
+
+  function stopWebcamRecording() {
+    if (mediaRecorderRef.current?.state === "recording") {
+      mediaRecorderRef.current.stop();
+    }
+  }
+
+  async function handleFileUpload(file: File) {
+    if (!selected) return;
+    if (file.size > MAX_CALIBRATION_BYTES) {
+      setStatus({ type: "error", text: "Fichier trop lourd (max 150 MB)." });
+      return;
+    }
+    const probeUrl = URL.createObjectURL(file);
+    const probe = document.createElement("video");
+    probe.preload = "metadata";
+    probe.onloadedmetadata = () => {
+      const dur = Math.round(probe.duration);
+      URL.revokeObjectURL(probeUrl);
+      if (!Number.isFinite(dur) || dur < MIN_CALIBRATION_SEC || dur > MAX_CALIBRATION_SEC) {
+        setStatus({
+          type: "error",
+          text: `La vidéo doit durer entre ${MIN_CALIBRATION_SEC}s et ${MAX_CALIBRATION_SEC}s (détecté : ${dur}s).`,
+        });
+        return;
+      }
+      void uploadCalibrationBlob(file, file.name, dur);
+    };
+    probe.onerror = () => {
+      URL.revokeObjectURL(probeUrl);
+      setStatus({ type: "error", text: "Impossible de lire la durée de la vidéo." });
+    };
+    probe.src = probeUrl;
+  }
+
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!selected || loading) {
       if (!selected) setStatus({ type: "error", text: "Sélectionne ou crée un workspace avant de générer." });
       return;
+    }
+    if (mode === "video_twin") {
+      if (!isVideoTwinUnlocked) {
+        setStatus({
+          type: "error",
+          text: "Video Avatar Twin requiert un abonnement Growth ou Agency.",
+        });
+        return;
+      }
+      if (!referenceVideoUrl) {
+        setStatus({
+          type: "error",
+          text: "Enregistrez ou uploadez votre vidéo de calibration (20s–90s) d'abord.",
+        });
+        return;
+      }
+      if (!consentChecked) {
+        setStatus({
+          type: "error",
+          text: "Veuillez confirmer le consentement vocal et vidéo avant création.",
+        });
+        return;
+      }
     }
     if (mode === "real" && !consentAudit) {
       setStatus({ type: "error", text: "Please complete and verify Consent Verification before creating a real avatar." });
@@ -81,33 +279,48 @@ export default function LibraryCharactersPage() {
     setLoading(true);
     try {
       const payload =
-        mode === "real"
+        mode === "video_twin"
           ? {
               workspaceId: selected.workspaceId,
               userId: selected.userId,
               idempotencyKey: typeof crypto !== "undefined" ? crypto.randomUUID() : `${Date.now()}`,
               name,
-              prompt: prompt.trim() || "Verified real photo and voice likeness",
               language,
-              isRealLikeness: true,
-              realPhotoUrl: realPhotoUrl.trim(),
-              realVoiceRefUrl: realVoiceRefUrl.trim() || undefined,
-              consentVerificationUrl: consentAudit!.consentVerificationUrl,
-              consentType: consentAudit!.consentType,
-              consentStatus: consentAudit!.consentStatus,
-              consentDeclaredName: consentAudit!.consentDeclaredName,
-              consentExtractedText: consentAudit!.consentExtractedText,
-              consentVerifiedAt: consentAudit!.consentVerifiedAt,
-              consentChallengeId: consentAudit!.consentChallengeId ?? undefined,
+              avatarType: "video_twin",
+              referenceVideoUrl,
+              extractedVoiceRefUrl: referenceVideoUrl,
+              consentTranscript: consentPhrase,
+              calibrationDurationSec: calibrationDurationSec ?? undefined,
+              consentType: "video_declaration",
+              consentStatus: "verified",
             }
-          : {
-              workspaceId: selected.workspaceId,
-              userId: selected.userId,
-              idempotencyKey: typeof crypto !== "undefined" ? crypto.randomUUID() : `${Date.now()}`,
-              name,
-              prompt,
-              language,
-            };
+          : mode === "real"
+            ? {
+                workspaceId: selected.workspaceId,
+                userId: selected.userId,
+                idempotencyKey: typeof crypto !== "undefined" ? crypto.randomUUID() : `${Date.now()}`,
+                name,
+                prompt: prompt.trim() || "Verified real photo and voice likeness",
+                language,
+                isRealLikeness: true,
+                realPhotoUrl: realPhotoUrl.trim(),
+                realVoiceRefUrl: realVoiceRefUrl.trim() || undefined,
+                consentVerificationUrl: consentAudit!.consentVerificationUrl,
+                consentType: consentAudit!.consentType,
+                consentStatus: consentAudit!.consentStatus,
+                consentDeclaredName: consentAudit!.consentDeclaredName,
+                consentExtractedText: consentAudit!.consentExtractedText,
+                consentVerifiedAt: consentAudit!.consentVerifiedAt,
+                consentChallengeId: consentAudit!.consentChallengeId ?? undefined,
+              }
+            : {
+                workspaceId: selected.workspaceId,
+                userId: selected.userId,
+                idempotencyKey: typeof crypto !== "undefined" ? crypto.randomUUID() : `${Date.now()}`,
+                name,
+                prompt,
+                language,
+              };
 
       const res = await fetch("/api/library/characters", {
         method: "POST",
@@ -122,15 +335,20 @@ export default function LibraryCharactersPage() {
       setCharacters((prev) => [data.character!, ...prev]);
       setName("");
       setPrompt("");
+      setReferenceVideoUrl("");
+      setCalibrationDurationSec(null);
+      setConsentChecked(false);
       setRealPhotoUrl("");
       setRealVoiceRefUrl("");
       setConsentAudit(null);
       setStatus({
         type: "ok",
         text:
-          mode === "real"
-            ? "Verified Photo + Voice Avatar saved."
-            : "Character Pack generated (Flux+PuLID + Voice).",
+          mode === "video_twin"
+            ? "Animated Video Twin créé (vidéo bouclée + voix clonée)."
+            : mode === "real"
+              ? "Verified Photo + Voice Avatar saved."
+              : "Character Pack generated (Flux+PuLID + Voice).",
       });
     } catch {
       setStatus({ type: "error", text: "Network error while generating character." });
@@ -143,9 +361,9 @@ export default function LibraryCharactersPage() {
     <div style={{ minHeight: "100vh", background: "#09090b", color: "#fafafa", padding: 32 }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 28 }}>
         <div>
-          <h1 style={{ fontSize: 24, fontWeight: 700 }}>Library — Characters &amp; Multilingual Voices</h1>
+          <h1 style={{ fontSize: 24, fontWeight: 700 }}>Library — Animated Video Twins &amp; Personas</h1>
           <p style={{ fontSize: 14, color: "#a1a1aa" }}>
-            Generate consistent synthetic personas (Flux.1 + PuLID) and multilingual voices.
+            Calibrez votre jumeau vidéo animé (Argil-style · Growth/Agency) ou générez un persona synthétique (Flux.1 + PuLID).
           </p>
         </div>
         <Link href="/dashboard" style={{ color: "#a1a1aa", fontSize: 14, textDecoration: "none" }}>
@@ -158,24 +376,42 @@ export default function LibraryCharactersPage() {
       <form
         onSubmit={onCreate}
         style={{
-          maxWidth: 560,
+          maxWidth: 640,
           background: "#111115",
           border: "1px solid #27272a",
           borderRadius: 12,
           padding: 24,
           marginBottom: 28,
           display: "grid",
-          gap: 12,
+          gap: 14,
         }}
       >
         <div style={{ display: "flex", gap: 8 }}>
+          <button
+            type="button"
+            data-testid="char-mode-video-twin"
+            onClick={() => setMode("video_twin")}
+            style={{
+              flex: 1,
+              padding: "9px 12px",
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 600,
+              border: mode === "video_twin" ? "1.5px solid #6366f1" : "1px solid #27272a",
+              background: mode === "video_twin" ? "#1e1b4b" : "#18181b",
+              color: "#fafafa",
+              cursor: "pointer",
+            }}
+          >
+            🎬 Video Twin (Argil-style · Pro)
+          </button>
           <button
             type="button"
             data-testid="char-mode-synthetic"
             onClick={() => setMode("synthetic")}
             style={{
               flex: 1,
-              padding: "8px 12px",
+              padding: "9px 12px",
               borderRadius: 8,
               fontSize: 13,
               fontWeight: 600,
@@ -185,7 +421,7 @@ export default function LibraryCharactersPage() {
               cursor: "pointer",
             }}
           >
-            Synthetic Avatar (AI Prompt)
+            Synthetic Persona (Flux+PuLID)
           </button>
           <button
             type="button"
@@ -193,7 +429,7 @@ export default function LibraryCharactersPage() {
             onClick={() => setMode("real")}
             style={{
               flex: 1,
-              padding: "8px 12px",
+              padding: "9px 12px",
               borderRadius: 8,
               fontSize: 13,
               fontWeight: 600,
@@ -203,19 +439,199 @@ export default function LibraryCharactersPage() {
               cursor: "pointer",
             }}
           >
-            My Avatar (Photo + Voice)
+            Photo + Audio
           </button>
         </div>
 
         <input
-          placeholder="Character Name (e.g. Alex Anchor)"
+          placeholder="Nom de l'avatar (ex. Thomas — Founder Twin)"
           value={name}
           onChange={(e) => setName(e.target.value)}
           required
           style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
         />
 
-        {mode === "synthetic" ? (
+        {mode === "video_twin" ? (
+          <>
+            {!isVideoTwinUnlocked && (
+              <div
+                data-testid="video-twin-upgrade-banner"
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  border: "1px solid #f59e0b",
+                  background: "rgba(245, 158, 11, 0.1)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 12,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ fontSize: 13, color: "#fde68a" }}>
+                  <strong>Plan {planTier}</strong> : Le jumeau vidéo animé (Argil-style) est réservé aux plans{" "}
+                  <strong>Growth ($79/mo)</strong> et <strong>Agency ($199/mo)</strong>.
+                </div>
+                <Link
+                  href="/settings/billing"
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    padding: "7px 12px",
+                    borderRadius: 8,
+                    background: "#f59e0b",
+                    color: "#09090b",
+                    textDecoration: "none",
+                  }}
+                >
+                  Upgrade Plan →
+                </Link>
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setCaptureMethod("webcam")}
+                style={{
+                  flex: 1,
+                  padding: "7px 10px",
+                  borderRadius: 8,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  border: captureMethod === "webcam" ? "1px solid #818cf8" : "1px solid #27272a",
+                  background: captureMethod === "webcam" ? "#1e1b4b" : "#18181b",
+                  color: "#fafafa",
+                  cursor: "pointer",
+                }}
+              >
+                📹 Filmer via Webcam (20s–90s)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCaptureMethod("upload")}
+                style={{
+                  flex: 1,
+                  padding: "7px 10px",
+                  borderRadius: 8,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  border: captureMethod === "upload" ? "1px solid #818cf8" : "1px solid #27272a",
+                  background: captureMethod === "upload" ? "#1e1b4b" : "#18181b",
+                  color: "#fafafa",
+                  cursor: "pointer",
+                }}
+              >
+                ⬆️ Uploader une vidéo (.mp4/.mov/.webm)
+              </button>
+            </div>
+
+            {captureMethod === "webcam" ? (
+              <div style={{ display: "grid", gap: 10, padding: 14, borderRadius: 10, border: "1px solid #27272a", background: "#09090b" }}>
+                <div style={{ fontSize: 12, color: "#a5b4fc", lineHeight: 1.5 }}>
+                  <strong>Téléprompteur guidé (2 étapes) :</strong>
+                  <br />
+                  1. Lisez à voix haute : <em>&laquo; {consentPhrase} &raquo;</em>
+                  <br />
+                  2. Parlez ensuite naturellement face caméra pendant <strong>au moins 30 secondes</strong> (total 20s–90s) pour calibrer votre voix et vos expressions.
+                </div>
+                <video
+                  ref={webcamVideoRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  style={{ width: "100%", maxHeight: 240, borderRadius: 8, background: "#18181b", objectFit: "cover" }}
+                />
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                  <span style={{ fontSize: 13, fontFamily: "monospace", color: elapsedSec >= MIN_CALIBRATION_SEC ? "#34d399" : "#fbbf24" }}>
+                    {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:{String(elapsedSec % 60).padStart(2, "0")} / 01:30
+                    {recording && elapsedSec < MIN_CALIBRATION_SEC ? ` (min ${MIN_CALIBRATION_SEC}s)` : ""}
+                  </span>
+                  {!recording ? (
+                    <button
+                      type="button"
+                      disabled={!isVideoTwinUnlocked || uploadingCalibration}
+                      onClick={startWebcamRecording}
+                      style={{
+                        padding: "8px 14px",
+                        borderRadius: 8,
+                        border: "none",
+                        background: isVideoTwinUnlocked ? "#dc2626" : "#3f3f46",
+                        color: "#ffffff",
+                        fontWeight: 600,
+                        fontSize: 13,
+                        cursor: isVideoTwinUnlocked ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      ● Démarrer l&apos;enregistrement
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={stopWebcamRecording}
+                      style={{
+                        padding: "8px 14px",
+                        borderRadius: 8,
+                        border: "none",
+                        background: "#fafafa",
+                        color: "#09090b",
+                        fontWeight: 700,
+                        fontSize: 13,
+                        cursor: "pointer",
+                      }}
+                    >
+                      ■ Arrêter et uploader
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: "grid", gap: 8, padding: 14, borderRadius: 10, border: "1px solid #27272a", background: "#09090b" }}>
+                <label style={{ fontSize: 12, color: "#d4d4d8" }}>
+                  Vidéo de calibration (.mp4, .mov, .webm · 20s–90s · max 150 MB)
+                </label>
+                <input
+                  type="file"
+                  accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
+                  disabled={!isVideoTwinUnlocked || uploadingCalibration}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleFileUpload(file);
+                  }}
+                  style={{ fontSize: 13, color: "#a1a1aa" }}
+                />
+              </div>
+            )}
+
+            {referenceVideoUrl && (
+              <div style={{ display: "flex", alignItems: "center", gap: 12, padding: 10, borderRadius: 8, background: "#064e3b", color: "#a7f3d0", fontSize: 12 }}>
+                <video
+                  src={referenceVideoUrl}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  style={{ width: 56, height: 56, borderRadius: 8, objectFit: "cover" }}
+                />
+                <div>
+                  <strong>Vidéo calibrée prête</strong> ({calibrationDurationSec ?? "?"}s) · Extraction vocale automatique activée.
+                </div>
+              </div>
+            )}
+
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "#d4d4d8", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={consentChecked}
+                onChange={(e) => setConsentChecked(e.target.checked)}
+                style={{ marginTop: 2 }}
+              />
+              <span>
+                Je confirme avoir prononcé la phrase de consentement dans ma vidéo et j&apos;autorise SceneFlow à animer ce jumeau vidéo et cloner ma voix.
+              </span>
+            </label>
+          </>
+        ) : mode === "synthetic" ? (
           <>
             <input
               placeholder="Appearance prompt (e.g. studio news presenter, warm lighting)"
@@ -277,32 +693,45 @@ export default function LibraryCharactersPage() {
             />
           </>
         )}
+
         <select
           value={language}
           onChange={(e) => setLanguage(e.target.value)}
           style={{ padding: 10, borderRadius: 8, border: "1px solid #3f3f46", background: "#18181b", color: "#fafafa" }}
         >
+          <option value="fr">French (FR)</option>
           <option value="en">English (EN)</option>
           <option value="zh">Chinese (ZH)</option>
-          <option value="fr">French (FR)</option>
           <option value="es">Spanish (ES)</option>
           <option value="ar">Arabic (AR)</option>
         </select>
+
         <button
           type="submit"
-          disabled={!selected || loading}
+          disabled={!selected || loading || uploadingCalibration || (mode === "video_twin" && !isVideoTwinUnlocked)}
           style={{
-            background: selected && !loading ? "#6366f1" : "#3f3f46",
+            background:
+              selected && !loading && !uploadingCalibration && (mode !== "video_twin" || isVideoTwinUnlocked)
+                ? "#6366f1"
+                : "#3f3f46",
             color: "#ffffff",
             padding: "11px 16px",
             borderRadius: 8,
             fontWeight: 600,
             border: "none",
-            cursor: selected && !loading ? "pointer" : "not-allowed",
+            cursor:
+              selected && !loading && !uploadingCalibration && (mode !== "video_twin" || isVideoTwinUnlocked)
+                ? "pointer"
+                : "not-allowed",
           }}
         >
-          {loading ? "Generating..." : "Generate Character Pack"}
+          {loading
+            ? "Création en cours..."
+            : mode === "video_twin"
+              ? "Créer mon Animated Video Twin"
+              : "Generate Character Pack"}
         </button>
+
         {status && (
           <p style={{ fontSize: 13, color: status.type === "ok" ? "#10b981" : "#f43f5e" }}>{status.text}</p>
         )}
@@ -322,22 +751,55 @@ export default function LibraryCharactersPage() {
               gap: 16,
             }}
           >
-            <img
-              src={c.baseImageUrl}
-              alt={c.name}
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: 10,
-                objectFit: "cover",
-                border: "1px solid #3f3f46",
-                background: "#18181b",
-                flexShrink: 0,
-              }}
-            />
+            {c.avatarType === "video_twin" && c.referenceVideoUrl ? (
+              <video
+                src={c.referenceVideoUrl}
+                autoPlay
+                loop
+                muted
+                playsInline
+                style={{
+                  width: 64,
+                  height: 64,
+                  borderRadius: 10,
+                  objectFit: "cover",
+                  border: "1.5px solid #818cf8",
+                  background: "#18181b",
+                  flexShrink: 0,
+                }}
+              />
+            ) : (
+              <img
+                src={c.baseImageUrl}
+                alt={c.name}
+                style={{
+                  width: 64,
+                  height: 64,
+                  borderRadius: 10,
+                  objectFit: "cover",
+                  border: "1px solid #3f3f46",
+                  background: "#18181b",
+                  flexShrink: 0,
+                }}
+              />
+            )}
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span style={{ fontWeight: 700 }}>{c.name}</span>
+                {c.avatarType === "video_twin" && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      background: "#312e81",
+                      color: "#c7d2fe",
+                      fontWeight: 600,
+                    }}
+                  >
+                    🎬 Animated Video Twin
+                  </span>
+                )}
                 {c.consentStatus === "verified" && (
                   <span
                     style={{
@@ -354,7 +816,9 @@ export default function LibraryCharactersPage() {
                 )}
               </div>
               <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 4 }}>
-                PuLID: {c.pulidEmbeddingRef} · Voice: {c.voiceProviderConfig.providerId} ({c.voiceProviderConfig.language})
+                {c.avatarType === "video_twin"
+                  ? `Video Twin · Voice Cloned (${c.voiceProviderConfig.language ?? "fr"})`
+                  : `PuLID: ${c.pulidEmbeddingRef} · Voice: ${c.voiceProviderConfig.providerId} (${c.voiceProviderConfig.language})`}
               </div>
             </div>
             <Link

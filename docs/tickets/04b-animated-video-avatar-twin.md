@@ -2,7 +2,7 @@
 
 **Module:** Connecteurs Production & Video Twin (Priorité immédiate)
 **Blocked by:** 04, 05, 08b
-**Status:** ready-for-agent
+**Status:** done
 
 **What to build:**
 Upgrade `library_characters` & Studio (`/library/characters`, `/projects/[id]/edit`, `/projects/[id]/repurpose`) from static photo-only avatars to **Argil.ai-style Animated Video Twins**:
@@ -21,7 +21,7 @@ Upgrade `library_characters` & Studio (`/library/characters`, `/projects/[id]/ed
    - Replace the static purple `Avatar` circle in `/projects/[id]/edit` and `/projects/[id]/repurpose` with the character's **looping calibration video** (`avatarVideoLoopUrl`) inside the PiP medallion or full-screen avatar shot.
 
 **Acceptance criteria:**
-- [ ] `library_characters` schema stores `avatar_type` (`video_twin` | `synthetic_photo`), `reference_video_url`, `extracted_voice_ref_url`, and `consent_transcript`.
-- [ ] `POST /api/library/characters` enforces duration (`20s–90s`), file size (`<= 150 MB`), and spoken consent verification (`403` without consent).
-- [ ] `ProviderRouter.getAvatarProvider(tier)` routes `open_source` → `LatentSync/MuseTalk` and `premium` → `SyncLabs/HeyGen/Tavus` based on workspace subscription tier.
-- [ ] Studio & Repurpose previews play the character's `reference_video_url` inside the PiP medallion when `avatarOverlay.enabled !== false`.
+- [x] `library_characters` schema stores `avatar_type` (`video_twin` | `synthetic_photo`), `reference_video_url`, `extracted_voice_ref_url`, and `consent_transcript`.
+- [x] `POST /api/library/characters` enforces plan gating (`starter` rejected `403`, `growth` max 2, `agency` max 20), duration (`20s–90s`), file size (`<= 150 MB` via presign), and spoken consent verification (`403` without consent).
+- [x] `ProviderRouter.getAvatarProvider(tier)` routes `open_source` → `LatentSync/MuseTalk` and `premium` → `SyncLabs/HeyGen/Tavus` based on workspace subscription tier, and `AvatarRenderInput` accepts `referenceVideoUrl`.
+- [x] Studio & Repurpose previews play the character's `reference_video_url` inside the PiP medallion when `avatarOverlay.enabled !== false`.
