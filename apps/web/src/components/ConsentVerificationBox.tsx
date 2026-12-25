@@ -124,7 +124,8 @@ export function ConsentVerificationBox({
       };
 
       if (!res.ok || !data.verified) {
-        setVerifyState({ status: "rejected", message: data.error ?? "Consent verification failed" });
+        const heard = data.extractedText ? ` (Heard: "${data.extractedText}")` : "";
+        setVerifyState({ status: "rejected", message: `${data.error ?? "Consent verification failed"}${heard}` });
         onVerified(null);
         return;
       }

@@ -61,6 +61,9 @@ export function matchesChallengeCode(normalizedText: string, code: string): bool
   if (!/^\d{4}$/.test(code)) return false;
   if (normalizedText.includes(code)) return true;
 
+  const compactDigits = normalizedText.replace(/\s+/g, "");
+  if (compactDigits.includes(code)) return true;
+
   const spacedDigits = code.split("").join(" ");
   if (normalizedText.includes(spacedDigits)) return true;
 
@@ -89,7 +92,7 @@ export function verifyConsentVideoTranscript(input: {
   }
   if (
     typeof input.durationSec === "number" &&
-    (input.durationSec < MIN_CONSENT_VIDEO_SEC || input.durationSec > MAX_CONSENT_VIDEO_SEC)
+    (input.durationSec < MIN_CONSENT_VIDEO_SEC - 0.5 || input.durationSec > MAX_CONSENT_VIDEO_SEC + 0.5)
   ) {
     return {
       valid: false,

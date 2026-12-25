@@ -96,13 +96,19 @@ async function loadMediaBuffer(url: string): Promise<{ buffer: Buffer; filename:
   };
 }
 
-async function transcribeWithOpenAiWhisper(url: string, durationSec?: number, hasAudio?: boolean) {
+async function transcribeWithOpenAiWhisper(
+  url: string,
+  declaredName: string,
+  durationSec?: number,
+  hasAudio?: boolean,
+) {
   const apiKey = process.env.OPENAI_API_KEY!;
   const media = await loadMediaBuffer(url);
   const form = new FormData();
   form.append("file", new Blob([new Uint8Array(media.buffer)], { type: media.mimeType }), media.filename);
   form.append("model", "whisper-1");
   form.append("response_format", "verbose_json");
+  form.append("prompt", `SceneFlow, ${declaredName}, avatar, autorise, authorize, voice, voix.`);
 
   const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
     method: "POST",
@@ -306,7 +312,13 @@ export async function handleVerifyConsent(req: Request, deps: ConsentHandlerDeps
           )
         : process.env.OPENAI_API_KEY
           ? await withBoundedRetry(
-              () => transcribeWithOpenAiWhisper(body.consentVerificationUrl!, body.durationSec, body.hasAudio),
+              () =>
+                transcribeWithOpenAiWhisper(
+                  body.consentVerificationUrl!,
+                  body.declaredName!.trim(),
+                  body.durationSec,
+                  body.hasAudio,
+                ),
               retryOpts,
             )
           : {
@@ -352,6 +364,7 @@ export async function handleVerifyConsent(req: Request, deps: ConsentHandlerDeps
         {
           verified: false,
           consentStatus: "rejected",
+          extractedText,
           error: match.reason ?? "Consent verification failed",
         },
         { status: 422 },
