@@ -216,3 +216,15 @@ export const workspaceSavedMedia = pgTable("workspace_saved_media", {
   aspectRatio: text("aspect_ratio").notNull().default("16:9"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const workspaceUserFiles = pgTable("workspace_user_files", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  mediaType: text("media_type").$type<"video" | "image" | "audio">().notNull().default("video"),
+  fileUrl: text("file_url").notNull(),
+  fileSizeBytes: integer("file_size_bytes").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

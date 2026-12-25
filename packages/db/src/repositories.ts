@@ -1443,3 +1443,51 @@ export async function deleteSavedMediaFromWorkspace(
 
   return deleted.length > 0;
 }
+
+export async function listUserFilesByWorkspace(db: DrizzleDb, workspaceId: string) {
+  return db
+    .select()
+    .from(schema.workspaceUserFiles)
+    .where(eq(schema.workspaceUserFiles.workspaceId, workspaceId));
+}
+
+export async function createUserFileRecord(
+  db: DrizzleDb,
+  input: {
+    workspaceId: string;
+    title: string;
+    mediaType: "video" | "image" | "audio";
+    fileUrl: string;
+    fileSizeBytes?: number;
+  },
+) {
+  const [row] = await db
+    .insert(schema.workspaceUserFiles)
+    .values({
+      workspaceId: input.workspaceId,
+      title: input.title,
+      mediaType: input.mediaType,
+      fileUrl: input.fileUrl,
+      fileSizeBytes: input.fileSizeBytes ?? 0,
+    })
+    .returning();
+  return row;
+}
+
+export async function deleteUserFileRecord(
+  db: DrizzleDb,
+  workspaceId: string,
+  fileId: string,
+): Promise<boolean> {
+  const deleted = await db
+    .delete(schema.workspaceUserFiles)
+    .where(
+      and(
+        eq(schema.workspaceUserFiles.id, fileId),
+        eq(schema.workspaceUserFiles.workspaceId, workspaceId),
+      ),
+    )
+    .returning({ id: schema.workspaceUserFiles.id });
+
+  return deleted.length > 0;
+}

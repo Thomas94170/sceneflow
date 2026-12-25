@@ -17,10 +17,10 @@ export interface LibraryShortcutMeta {
 export const LIBRARY_SHORTCUTS: LibraryShortcutMeta[] = [
   { id: "templates", label: "Templates", href: "/library?tab=templates" },
   { id: "projects", label: "Projects", href: "/library?tab=projects" },
-  { id: "avatars", label: "Avatars", href: "/library/characters" },
+  { id: "avatars", label: "Avatars", href: "/library/avatars" },
   { id: "voices", label: "Voices", href: "/library/voices" },
   { id: "brand", label: "Brand Kits", href: "/library/brand" },
-  { id: "files", label: "All Files", href: "/library?tab=files" },
+  { id: "files", label: "My Files", href: "/library/files" },
 ];
 
 export const DEFAULT_PINNED_LIBRARY_ITEMS: LibraryShortcutId[] = [
