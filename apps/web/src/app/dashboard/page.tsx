@@ -12,6 +12,8 @@ import {
 } from "@/lib/apps-catalog";
 import { readClientSession } from "@/lib/client-session";
 
+import type { HydratedTemplate } from "@/lib/templates-handlers";
+
 interface AvatarOption {
   id: string;
   name: string;
@@ -28,6 +30,7 @@ function PromptHubContent() {
     getAppById(initialAppId)?.id ?? "script-to-video",
   );
   const [promptText, setPromptText] = useState("");
+  const [backgroundVideoUrl, setBackgroundVideoUrl] = useState("");
   const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9">(
     getAppById(initialAppId)?.defaultAspectRatio ?? "9:16",
   );
@@ -41,6 +44,7 @@ function PromptHubContent() {
   const [userId, setUserId] = useState("");
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   const [avatars, setAvatars] = useState<AvatarOption[]>([]);
+  const [liveTemplates, setLiveTemplates] = useState<HydratedTemplate[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,11 +56,28 @@ function PromptHubContent() {
       setAspectRatio(app.defaultAspectRatio);
     }
     const tplParam = searchParams.get("template");
+    const videoParam = searchParams.get("video");
     if (tplParam) {
       const tpl = getStarterTemplateById(tplParam);
-      if (tpl) applyTemplate(tpl);
+      if (tpl) applyTemplate(tpl, videoParam || undefined);
+    } else if (videoParam) {
+      setBackgroundVideoUrl(videoParam);
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/templates?appId=${encodeURIComponent(selectedAppId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { templates?: HydratedTemplate[] } | null) => {
+        if (!active) return;
+        setLiveTemplates(d?.templates ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedAppId]);
 
   useEffect(() => {
     const session = readClientSession();
@@ -96,13 +117,14 @@ function PromptHubContent() {
 
   const currentApp = getAppById(selectedAppId) ?? SCENEFLOW_APPS[0];
 
-  function applyTemplate(tpl: StarterTemplate) {
+  function applyTemplate(tpl: StarterTemplate, videoUrl?: string) {
     setSelectedAppId(tpl.appId);
     setAspectRatio(tpl.aspectRatio);
     setDurationMode(tpl.durationMode);
     setTargetDurationSec(tpl.targetDurationSec);
     setGenerateAbHooks(tpl.generateAbHooks);
     setPromptText(tpl.promptTemplate);
+    if (videoUrl) setBackgroundVideoUrl(videoUrl);
   }
 
   async function handleStartCreating(e: React.FormEvent) {
@@ -138,6 +160,7 @@ function PromptHubContent() {
           briefText: isUrl ? `Create a video summarizing: ${trimmed}` : trimmed,
           sourceUrl: isUrl ? trimmed : undefined,
           characterId: characterId || undefined,
+          backgroundVideoUrl: backgroundVideoUrl || undefined,
           aspectRatio,
           durationMode,
           targetDurationSec: durationMode === "manual" ? targetDurationSec : undefined,
@@ -444,6 +467,38 @@ function PromptHubContent() {
               </div>
             )}
 
+            {backgroundVideoUrl && (
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  padding: "6px 12px",
+                  borderRadius: 10,
+                  background: "#18181d",
+                  border: "1px solid #2e2e38",
+                  fontSize: 12,
+                  color: "#d4d4d8",
+                }}
+              >
+                <span>🎞 Attached open-source stock video from template</span>
+                <button
+                  type="button"
+                  onClick={() => setBackgroundVideoUrl("")}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: "#a1a1aa",
+                    cursor: "pointer",
+                    fontSize: 12,
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+
             {error && (
               <p style={{ margin: 0, fontSize: 12, color: "#fda4af" }}>{error}</p>
             )}
@@ -491,47 +546,79 @@ function PromptHubContent() {
               gap: 12,
             }}
           >
-            {visibleTemplates.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => applyTemplate(tpl)}
-                style={{
-                  textAlign: "left",
-                  padding: 16,
-                  minHeight: 156,
-                  borderRadius: 14,
-                  border:
-                    initialTemplateId === tpl.id
-                      ? "1.5px solid #6366f1"
-                      : "1px solid #27272a",
-                  background: tpl.accentGradient,
-                  color: "#fafafa",
-                  cursor: "pointer",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                }}
-              >
-                <span
+            {(liveTemplates.length > 0 ? liveTemplates.slice(0, 4) : visibleTemplates).map((tpl) => {
+              const liveVideo =
+                "previewVideoUrl" in tpl && typeof tpl.previewVideoUrl === "string"
+                  ? tpl.previewVideoUrl
+                  : undefined;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => applyTemplate(tpl, liveVideo)}
                   style={{
-                    fontSize: 10,
-                    fontWeight: 700,
-                    textTransform: "uppercase",
-                    letterSpacing: "0.06em",
-                    color: "#d4d4d8",
+                    position: "relative",
+                    overflow: "hidden",
+                    textAlign: "left",
+                    padding: 16,
+                    minHeight: 156,
+                    borderRadius: 14,
+                    border:
+                      initialTemplateId === tpl.id
+                        ? "1.5px solid #6366f1"
+                        : "1px solid #27272a",
+                    background: tpl.accentGradient,
+                    color: "#fafafa",
+                    cursor: "pointer",
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "space-between",
                   }}
                 >
-                  {tpl.category} · {tpl.aspectRatio}
-                </span>
-                <div style={{ display: "grid", gap: 4 }}>
-                  <strong style={{ fontSize: 15, lineHeight: 1.25 }}>{tpl.title}</strong>
-                  <span style={{ fontSize: 12, color: "#a1a1aa", lineHeight: 1.35 }}>
-                    {tpl.subtitle}
+                  {liveVideo && (
+                    <video
+                      src={liveVideo}
+                      muted
+                      loop
+                      playsInline
+                      preload="metadata"
+                      onMouseEnter={(e) => {
+                        void e.currentTarget.play().catch(() => {});
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.pause();
+                      }}
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "cover",
+                        opacity: 0.35,
+                      }}
+                    />
+                  )}
+                  <span
+                    style={{
+                      position: "relative",
+                      fontSize: 10,
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.06em",
+                      color: "#e4e4e7",
+                    }}
+                  >
+                    {tpl.target} · {tpl.aspectRatio}
                   </span>
-                </div>
-              </button>
-            ))}
+                  <div style={{ position: "relative", display: "grid", gap: 4 }}>
+                    <strong style={{ fontSize: 15, lineHeight: 1.25 }}>{tpl.title}</strong>
+                    <span style={{ fontSize: 12, color: "#d4d4d8", lineHeight: 1.35 }}>
+                      {tpl.subtitle}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
 
           <div style={{ display: "flex", justifyContent: "center", marginTop: 4 }}>
@@ -547,7 +634,7 @@ function PromptHubContent() {
                 textDecoration: "none",
               }}
             >
-              Browse all templates →
+              Browse all 15 templates →
             </Link>
           </div>
         </section>

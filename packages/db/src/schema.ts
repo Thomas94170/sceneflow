@@ -201,3 +201,18 @@ export const workspaceIntegrations = pgTable("workspace_integrations", {
   externalAccountName: text("external_account_name"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const workspaceSavedMedia = pgTable("workspace_saved_media", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  provider: text("provider").$type<"pixabay" | "unsplash">().notNull(),
+  externalId: text("external_id").notNull(),
+  mediaType: text("media_type").$type<"video" | "image">().notNull().default("video"),
+  title: text("title").notNull(),
+  previewUrl: text("preview_url").notNull(),
+  thumbnailUrl: text("thumbnail_url"),
+  aspectRatio: text("aspect_ratio").notNull().default("16:9"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
