@@ -86,7 +86,7 @@ export function resetAbHooksIdempotencyForTests(): void {
 function mapAspectRatioToVariantFormat(
   ratio: AspectRatio,
 ): "9:16" | "16:9" | "carousel_4_5" {
-  if (ratio === "4:5") return "carousel_4_5";
+  if (ratio === "4:5" || ratio === "1:1") return "carousel_4_5";
   return ratio;
 }
 
@@ -134,6 +134,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
       language?: LanguageCode;
       aspectRatio?: AspectRatio;
       backgroundVideoUrl?: string;
+      templateVideoUrls?: string[];
       durationMode?: "auto" | "manual";
       targetDurationSec?: number;
       introDurationSec?: number;
@@ -183,6 +184,13 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         { status: 400 },
       );
     }
+
+    const validTemplateUrls = Array.isArray(body.templateVideoUrls)
+      ? body.templateVideoUrls
+          .map((u) => (typeof u === "string" ? u.trim() : ""))
+          .filter((u) => isValidHttpUrl(u))
+          .slice(0, 10)
+      : [];
 
     const db = deps.db ?? (await getRuntimeDb());
     const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
@@ -326,12 +334,39 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         endBehavior: body.endBehavior ?? "stop_on_speech_end",
         cutAtSec: body.cutAtSec,
       };
-      if (autoBgVideoUrl && (!plannedShots || plannedShots.length < 2)) {
+      const totalDurationMs =
+        compiledSceneGraph.segments[compiledSceneGraph.segments.length - 1]?.endMs ?? 15_000;
+      const effectiveBgVideoUrl = autoBgVideoUrl ?? validTemplateUrls[0];
+
+      if (validTemplateUrls.length > 0) {
+        const sliceMs = Math.max(2000, Math.floor(totalDurationMs / validTemplateUrls.length));
+        compiledSceneGraph = {
+          ...compiledSceneGraph,
+          brollTracks: validTemplateUrls.map((url, idx) => ({
+            id: `tpl-clip-${idx + 1}`,
+            url,
+            title: `Template ${idx + 1}`,
+            source: "pexels" as const,
+            mediaType: "video" as const,
+            startMs: idx * sliceMs,
+            endMs:
+              idx === validTemplateUrls.length - 1
+                ? Math.max((idx + 1) * sliceMs, totalDurationMs)
+                : (idx + 1) * sliceMs,
+            fit: "cover" as const,
+            audioMode: "mute" as const,
+            showAvatarMedallion: true,
+            startOffsetSec: 0,
+          })),
+        };
+      }
+
+      if (effectiveBgVideoUrl && (!plannedShots || plannedShots.length < 2)) {
         compiledSceneGraph = {
           ...compiledSceneGraph,
           segments: compiledSceneGraph.segments.map((seg) => ({
             ...seg,
-            brollMediaUrl: autoBgVideoUrl,
+            brollMediaUrl: effectiveBgVideoUrl,
             avatarOverlay: {
               enabled: true,
               shape: "circle" as const,

@@ -171,4 +171,40 @@ describe("SceneGraphSchema", () => {
     expect(parsed.brollTracks?.[0].mediaType).toBe("image");
     expect(parsed.brollTracks?.[0].source).toBe("unsplash");
   });
+
+  it("supports 1:1 aspectRatio and per-segment language, voiceId, and avatarDisplayMode", () => {
+    const parsed = SceneGraphSchema.parse({
+      projectId: "proj_t23",
+      characterId: "char_twin",
+      aspectRatio: "1:1",
+      segments: [
+        {
+          id: "app_1",
+          role: "intro",
+          startMs: 0,
+          endMs: 4000,
+          scriptText: "Bonjour à tous",
+          language: "fr",
+          voiceId: "voice_fr_1",
+          avatarDisplayMode: "medallion",
+        },
+        {
+          id: "app_2",
+          role: "body",
+          startMs: 4000,
+          endMs: 9000,
+          scriptText: "Now let's switch to English",
+          language: "en",
+          voiceId: "voice_en_1",
+          avatarDisplayMode: "focus_cut",
+        },
+      ],
+    });
+
+    expect(parsed.aspectRatio).toBe("1:1");
+    expect(parsed.segments[0].language).toBe("fr");
+    expect(parsed.segments[0].avatarDisplayMode).toBe("medallion");
+    expect(parsed.segments[1].language).toBe("en");
+    expect(parsed.segments[1].avatarDisplayMode).toBe("focus_cut");
+  });
 });

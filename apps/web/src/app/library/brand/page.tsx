@@ -1,8 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { FunnelStepper } from "@/components/FunnelStepper";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
+import { saveFunnelProgress } from "@/lib/funnel-state";
 
 function isValidHexColor(value: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(value);
@@ -64,6 +67,7 @@ function ColorField({ label, value, onChange }: ColorFieldProps) {
 }
 
 export default function LibraryBrandPage() {
+  const router = useRouter();
   const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
   const [primaryColor, setPrimaryColor] = useState("#6366f1");
   const [accentColor, setAccentColor] = useState("#10b981");
@@ -95,7 +99,11 @@ export default function LibraryBrandPage() {
         setRtlFontFamily(bk.rtlFontFamily ?? "Noto Sans Arabic");
         setLogoUrl(bk.logoUrl ?? "");
         setC2paEnabled(data.c2paEnabled ?? true);
-        setHasSavedInDb(Boolean(bk.primaryColor || bk.accentColor || bk.fontFamily));
+        const saved = Boolean(bk.primaryColor || bk.accentColor || bk.fontFamily);
+        setHasSavedInDb(saved);
+        if (saved && selected) {
+          saveFunnelProgress(selected.workspaceId, { brandValidated: true });
+        }
       })
       .catch(() => {
         setHasSavedInDb(false);
@@ -131,6 +139,7 @@ export default function LibraryBrandPage() {
       const data = (await res.json()) as { error?: string };
       if (res.ok) {
         setHasSavedInDb(true);
+        saveFunnelProgress(selected.workspaceId, { brandValidated: true });
         setStatus({ type: "ok", text: "Brand Kit & C2PA settings saved." });
       } else {
         setStatus({ type: "error", text: data.error ?? "Save failed" });
@@ -158,6 +167,16 @@ export default function LibraryBrandPage() {
           ← Back to Studio
         </Link>
       </header>
+
+      <FunnelStepper
+        currentStep="brand"
+        workspaceId={selected?.workspaceId}
+        progressOverride={
+          selected
+            ? { workspaceId: selected.workspaceId, brandValidated: hasSavedInDb }
+            : undefined
+        }
+      />
 
       <WorkspaceSelector onSelect={setSelected} />
 
@@ -213,21 +232,44 @@ export default function LibraryBrandPage() {
             Embed C2PA AI Provenance Metadata on Exports
           </label>
 
-          <button
-            type="submit"
-            disabled={!selected || loading}
-            style={{
-              background: selected && !loading ? "#6366f1" : "#3f3f46",
-              color: "#ffffff",
-              padding: "11px 16px",
-              borderRadius: 8,
-              fontWeight: 600,
-              border: "none",
-              cursor: selected && !loading ? "pointer" : "not-allowed",
-            }}
-          >
-            {loading ? "Saving..." : "Save Brand Kit"}
-          </button>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button
+              type="submit"
+              disabled={!selected || loading}
+              style={{
+                flex: 1,
+                background: selected && !loading ? "#6366f1" : "#3f3f46",
+                color: "#ffffff",
+                padding: "11px 16px",
+                borderRadius: 8,
+                fontWeight: 600,
+                border: "none",
+                cursor: selected && !loading ? "pointer" : "not-allowed",
+              }}
+            >
+              {loading ? "Saving..." : "Enregistrer le Brand Kit"}
+            </button>
+            <button
+              type="button"
+              disabled={!selected || !hasSavedInDb}
+              onClick={() => {
+                if (!selected) return;
+                saveFunnelProgress(selected.workspaceId, { brandValidated: true });
+                router.push("/dashboard");
+              }}
+              style={{
+                background: selected && hasSavedInDb ? "#10b981" : "#27272a",
+                color: selected && hasSavedInDb ? "#09090b" : "#71717a",
+                padding: "11px 16px",
+                borderRadius: 8,
+                fontWeight: 700,
+                border: "none",
+                cursor: selected && hasSavedInDb ? "pointer" : "not-allowed",
+              }}
+            >
+              Valider &amp; Passer à la Vidéo →
+            </button>
+          </div>
 
           {status && (
             <p style={{ fontSize: 13, color: status.type === "ok" ? "#10b981" : "#f43f5e" }}>{status.text}</p>
