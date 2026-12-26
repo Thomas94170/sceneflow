@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ConsentVerificationBox, type VerifiedConsentAudit } from "@/components/ConsentVerificationBox";
+import { FunnelStepper } from "@/components/FunnelStepper";
 import { MediaDropzone } from "@/components/MediaDropzone";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
+import { readFunnelProgress, saveFunnelProgress, type FunnelProgress } from "@/lib/funnel-state";
 
 interface CharacterItem {
   id: string;
@@ -45,7 +48,9 @@ const MIN_CALIBRATION_SEC = 20;
 const MAX_CALIBRATION_SEC = 90;
 
 export default function LibraryCharactersPage() {
+  const router = useRouter();
   const [selected, setSelected] = useState<SelectedWorkspace | null>(null);
+  const [funnelProgress, setFunnelProgress] = useState<FunnelProgress | null>(null);
   const [characters, setCharacters] = useState<CharacterItem[]>([]);
   const [mode, setMode] = useState<"video_twin" | "synthetic" | "real">("video_twin");
   const [name, setName] = useState("");
@@ -83,8 +88,10 @@ export default function LibraryCharactersPage() {
   useEffect(() => {
     if (!selected) {
       setCharacters([]);
+      setFunnelProgress(null);
       return;
     }
+    setFunnelProgress(readFunnelProgress(selected.workspaceId));
     const params = new URLSearchParams({
       workspaceId: selected.workspaceId,
       userId: selected.userId,
@@ -333,6 +340,18 @@ export default function LibraryCharactersPage() {
         return;
       }
       setCharacters((prev) => [data.character!, ...prev]);
+      if (selected) {
+        const next = saveFunnelProgress(selected.workspaceId, {
+          avatarCharacterId: data.character.id,
+          avatarVoiceId: data.character.voiceProviderConfig?.providerId,
+          avatarValidated: true,
+        });
+        setFunnelProgress(next);
+        if (next.baseVideoApproved && next.baseVideoProjectId) {
+          router.push(`/projects/${encodeURIComponent(next.baseVideoProjectId)}/edit`);
+          return;
+        }
+      }
       setName("");
       setPrompt("");
       setReferenceVideoUrl("");
@@ -370,6 +389,47 @@ export default function LibraryCharactersPage() {
           ← Back to Studio
         </Link>
       </header>
+
+      <FunnelStepper
+        currentStep="avatar"
+        workspaceId={selected?.workspaceId}
+        progressOverride={funnelProgress ?? undefined}
+      />
+
+      {selected && funnelProgress && !funnelProgress.baseVideoApproved && (
+        <div
+          style={{
+            padding: "14px 18px",
+            borderRadius: 12,
+            background: "#2e1065",
+            border: "1px solid #6366f1",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            marginBottom: 16,
+          }}
+        >
+          <span style={{ fontSize: 13, color: "#e0e7ff" }}>
+            🔒 <strong>Étape 3 requise :</strong> générez et validez d&apos;abord votre vidéo de base avant de passer à l&apos;Éditeur.
+          </span>
+          <Link
+            href="/dashboard"
+            style={{
+              padding: "7px 14px",
+              borderRadius: 8,
+              background: "#6366f1",
+              color: "#ffffff",
+              fontSize: 12,
+              fontWeight: 700,
+              textDecoration: "none",
+            }}
+          >
+            Créer la vidéo de base →
+          </Link>
+        </div>
+      )}
 
       <WorkspaceSelector onSelect={setSelected} />
 
@@ -841,21 +901,41 @@ export default function LibraryCharactersPage() {
                   </span>
                 </div>
 
-                <Link
-                  href="/dashboard"
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!selected) return;
+                    const next = saveFunnelProgress(selected.workspaceId, {
+                      avatarCharacterId: c.id,
+                      avatarVoiceId: c.voiceProviderConfig?.providerId,
+                      avatarValidated: true,
+                    });
+                    setFunnelProgress(next);
+                    if (next.baseVideoApproved && next.baseVideoProjectId) {
+                      router.push(`/projects/${encodeURIComponent(next.baseVideoProjectId)}/edit`);
+                    } else {
+                      router.push("/dashboard");
+                    }
+                  }}
                   style={{
                     textAlign: "center",
                     fontSize: 12,
                     padding: "8px 12px",
                     borderRadius: 999,
-                    background: "#fafafa",
+                    border: "none",
+                    background:
+                      funnelProgress?.baseVideoApproved && funnelProgress?.baseVideoProjectId
+                        ? "#10b981"
+                        : "#fafafa",
                     color: "#09090b",
-                    textDecoration: "none",
+                    cursor: "pointer",
                     fontWeight: 700,
                   }}
                 >
-                  Use in Video →
-                </Link>
+                  {funnelProgress?.baseVideoApproved && funnelProgress?.baseVideoProjectId
+                    ? "Utiliser & Ouvrir l'Éditeur →"
+                    : "Use in Video →"}
+                </button>
               </div>
             </article>
           );

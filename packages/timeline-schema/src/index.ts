@@ -3,8 +3,11 @@ import { z } from "zod";
 export const LanguageCodeSchema = z.enum(["en", "zh", "fr", "es", "ar", "de", "pt", "ja"]);
 export type LanguageCode = z.infer<typeof LanguageCodeSchema>;
 
-export const AspectRatioSchema = z.enum(["9:16", "16:9", "4:5"]);
+export const AspectRatioSchema = z.enum(["9:16", "16:9", "1:1", "4:5"]);
 export type AspectRatio = z.infer<typeof AspectRatioSchema>;
+
+export const AvatarDisplayModeSchema = z.enum(["medallion", "focus_cut"]);
+export type AvatarDisplayMode = z.infer<typeof AvatarDisplayModeSchema>;
 
 export const CitationOverlaySchema = z.object({
   id: z.string(),
@@ -40,6 +43,9 @@ export const SceneSegmentSchema = z.object({
   startMs: z.number().nonnegative(),
   endMs: z.number().positive(),
   scriptText: z.string(),
+  language: LanguageCodeSchema.optional(),
+  voiceId: z.string().optional(),
+  avatarDisplayMode: AvatarDisplayModeSchema.optional(),
   /** When true, full-screen B-roll replaces avatar and skips GPU lip-sync compute */
   skipLipSyncOnFullBroll: z.boolean().default(false),
   avatarVideoUrl: z.string().url().optional(),

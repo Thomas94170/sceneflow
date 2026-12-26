@@ -113,23 +113,33 @@ export class HttpModalVoiceProvider implements VoiceProvider {
       };
     }
 
-    const res = await fetchWithBoundedRetry(
-      `${endpoint.replace(/\/$/, "")}/tts`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    try {
+      const res = await fetchWithBoundedRetry(
+        `${endpoint.replace(/\/$/, "")}/tts`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(input),
         },
-        body: JSON.stringify(input),
-      },
-      { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
-    );
-    const data = (await res.json()) as { audioUrl?: string; durationMs?: number };
-    return {
-      audioUrl: data.audioUrl ?? `https://r2.sceneflow.local/audio/${input.language}-${Date.now()}.wav`,
-      durationMs: data.durationMs ?? approxMs,
-    };
+        { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
+      );
+      const data = (await res.json()) as { audioUrl?: string; durationMs?: number };
+      return {
+        audioUrl: data.audioUrl ?? `https://r2.sceneflow.local/audio/${input.language}-${Date.now()}.wav`,
+        durationMs: data.durationMs ?? approxMs,
+      };
+    } catch (err) {
+      if (process.env.ELEVENLABS_API_KEY) {
+        return new HttpElevenLabsVoiceProvider({
+          fetchFn: this.opts.fetchFn,
+          backoffMs: this.opts.backoffMs,
+        }).synthesize(input);
+      }
+      throw err;
+    }
   }
 }
 

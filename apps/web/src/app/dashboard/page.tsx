@@ -10,7 +10,9 @@ import {
   getStarterTemplateById,
   type StarterTemplate,
 } from "@/lib/apps-catalog";
+import { FunnelStepper } from "@/components/FunnelStepper";
 import { readClientSession } from "@/lib/client-session";
+import { readFunnelProgress, saveFunnelProgress } from "@/lib/funnel-state";
 import type { HydratedTemplate } from "@/lib/templates-handlers";
 
 function PromptHubContent() {
@@ -37,8 +39,27 @@ function PromptHubContent() {
   const [userId, setUserId] = useState("");
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   const [liveTemplates, setLiveTemplates] = useState<HydratedTemplate[]>([]);
+  const [selectedTemplates, setSelectedTemplates] = useState<
+    Array<{ id: string; title: string; videoUrl?: string; aspectRatio: "9:16" | "16:9" | "4:5" }>
+  >([]);
+  const [brandValidated, setBrandValidated] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [progressPct, setProgressPct] = useState(0);
+  const [progressLabel, setProgressLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [draftPreview, setDraftPreview] = useState<{
+    projectId: string;
+    title: string;
+    segments: Array<{
+      id: string;
+      spokenText?: string;
+      scriptText?: string;
+      skipLipSyncOnFullBroll?: boolean;
+      brollMediaUrl?: string;
+    }>;
+    renderUrl?: string | null;
+    rendering?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const appParam = searchParams.get("app");
@@ -86,6 +107,22 @@ function PromptHubContent() {
           "";
         if (!activeId) return;
         setWorkspaceId(activeId);
+        const progress = readFunnelProgress(activeId);
+        setBrandValidated(progress.brandValidated);
+
+        if (!progress.brandValidated) {
+          const brandQs = new URLSearchParams({ workspaceId: activeId, userId: session.userId! });
+          fetch(`/api/workspaces/brand?${brandQs.toString()}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((b: { brandKit?: { primaryColor?: string; fontFamily?: string } } | null) => {
+              const hasKit = Boolean(b?.brandKit?.primaryColor || b?.brandKit?.fontFamily);
+              if (hasKit) {
+                saveFunnelProgress(activeId, { brandValidated: true });
+                setBrandValidated(true);
+              }
+            })
+            .catch(() => {});
+        }
 
         const qs = new URLSearchParams({ workspaceId: activeId, userId: session.userId! });
         fetch(`/api/billing?${qs.toString()}`)
@@ -100,6 +137,27 @@ function PromptHubContent() {
 
   const currentApp = getAppById(selectedAppId) ?? SCENEFLOW_APPS[0];
 
+  function toggleTemplate(tpl: StarterTemplate, videoUrl?: string) {
+    setSelectedAppId(tpl.appId);
+    setAspectRatio(tpl.aspectRatio);
+    setSelectedTemplates((prev) => {
+      const exists = prev.some((item) => item.id === tpl.id);
+      if (exists) {
+        const next = prev.filter((item) => item.id !== tpl.id);
+        setBackgroundVideoUrl(next[0]?.videoUrl ?? "");
+        return next;
+      }
+      if (prev.length >= 10) {
+        setError("Maximum 10 templates vidéo sélectionnables pour une vidéo de base.");
+        return prev;
+      }
+      setError(null);
+      const next = [...prev, { id: tpl.id, title: tpl.title, videoUrl, aspectRatio: tpl.aspectRatio }];
+      if (videoUrl && !backgroundVideoUrl) setBackgroundVideoUrl(videoUrl);
+      return next;
+    });
+  }
+
   function applyTemplate(tpl: StarterTemplate, videoUrl?: string) {
     setSelectedAppId(tpl.appId);
     setAspectRatio(tpl.aspectRatio);
@@ -108,6 +166,13 @@ function PromptHubContent() {
     setGenerateAbHooks(tpl.generateAbHooks);
     setPromptText(tpl.promptTemplate);
     if (videoUrl) setBackgroundVideoUrl(videoUrl);
+    setSelectedTemplates((prev) =>
+      prev.some((item) => item.id === tpl.id)
+        ? prev
+        : prev.length < 10
+          ? [...prev, { id: tpl.id, title: tpl.title, videoUrl, aspectRatio: tpl.aspectRatio }]
+          : prev,
+    );
   }
 
   async function handleStartCreating(e: React.FormEvent) {
@@ -126,11 +191,32 @@ function PromptHubContent() {
     }
 
     setSubmitting(true);
+    setProgressPct(12);
+    setProgressLabel("Writing AI script & selecting visuals...");
+    setDraftPreview({
+      projectId: "pending",
+      title: "Generating your video...",
+      segments: [],
+      renderUrl: null,
+      rendering: true,
+    });
+
+    const progressTimer = setInterval(() => {
+      setProgressPct((prev) => (prev < 90 ? prev + 4 : prev));
+    }, 600);
+
     try {
       const isUrl = /^https?:\/\/\S+$/i.test(trimmed);
       const derivedTitle = isUrl
         ? `${currentApp.title} — ${new URL(trimmed).hostname}`
         : trimmed.split(/[.!?\n]/)[0]?.slice(0, 56).trim() || currentApp.title;
+
+      const fallbackTemplateVideo = liveTemplates.find((t) => t.previewVideoUrl)?.previewVideoUrl;
+      const selectedUrls = selectedTemplates
+        .map((t) => t.videoUrl)
+        .filter((u): u is string => Boolean(u));
+      const effectiveBgVideoUrl =
+        selectedUrls[0] || backgroundVideoUrl || fallbackTemplateVideo || undefined;
 
       const res = await fetch("/api/projects", {
         method: "POST",
@@ -144,23 +230,62 @@ function PromptHubContent() {
           generateAbHooks,
           briefText: isUrl ? `Create a video summarizing: ${trimmed}` : trimmed,
           sourceUrl: isUrl ? trimmed : undefined,
-          backgroundVideoUrl: backgroundVideoUrl || undefined,
+          backgroundVideoUrl: effectiveBgVideoUrl,
+          templateVideoUrls: selectedUrls.length > 0 ? selectedUrls : undefined,
           aspectRatio,
           durationMode,
           targetDurationSec: durationMode === "manual" ? targetDurationSec : undefined,
         }),
       });
 
-      const data = (await res.json()) as { project?: { id: string }; error?: string };
+      const data = (await res.json()) as {
+        project?: { id: string; title: string };
+        error?: string;
+      };
       if (!res.ok || !data.project?.id) {
         setError(data.error ?? "Unable to create video project.");
+        setDraftPreview(null);
         return;
       }
 
-      router.push(`/projects/${data.project.id}/edit`);
+      setProgressPct(62);
+      setProgressLabel("Rendering voice & assembling video...");
+      setDraftPreview({
+        projectId: data.project.id,
+        title: data.project.title,
+        segments: [],
+        renderUrl: null,
+        rendering: true,
+      });
+
+      const renderRes = await fetch(
+        `/api/projects/${encodeURIComponent(data.project.id)}/render`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workspaceId, userId }),
+        },
+      );
+      const renderData = (await renderRes.json()) as { renderUrl?: string; error?: string };
+      if (!renderRes.ok) {
+        setError(renderData.error ?? "Video generation failed.");
+        setDraftPreview(null);
+        return;
+      }
+
+      setProgressPct(100);
+      setDraftPreview({
+        projectId: data.project.id,
+        title: data.project.title,
+        segments: [],
+        renderUrl: renderData.renderUrl ?? null,
+        rendering: false,
+      });
     } catch {
       setError("Network error while creating your video project.");
+      setDraftPreview(null);
     } finally {
+      clearInterval(progressTimer);
       setSubmitting(false);
     }
   }
@@ -184,7 +309,47 @@ function PromptHubContent() {
         alignItems: "center",
       }}
     >
-      <div style={{ width: "100%", maxWidth: 820, display: "grid", gap: 36, marginTop: 28 }}>
+      <div style={{ width: "100%", maxWidth: 820, display: "grid", gap: 24, marginTop: 8 }}>
+        <FunnelStepper
+          currentStep="base_video"
+          workspaceId={workspaceId || undefined}
+          progressOverride={workspaceId ? { workspaceId, brandValidated } : undefined}
+        />
+
+        {!brandValidated && workspaceId && (
+          <div
+            style={{
+              padding: "14px 18px",
+              borderRadius: 12,
+              background: "#2e1065",
+              border: "1px solid #6366f1",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <span style={{ fontSize: 13, color: "#e0e7ff" }}>
+              🔒 <strong>Étape 2 requise :</strong> validez votre Brand Kit avant de générer votre vidéo de base.
+            </span>
+            <Link
+              href="/library/brand"
+              style={{
+                padding: "7px 14px",
+                borderRadius: 8,
+                background: "#6366f1",
+                color: "#ffffff",
+                fontSize: 12,
+                fontWeight: 700,
+                textDecoration: "none",
+              }}
+            >
+              Configurer le Brand Kit →
+            </Link>
+          </div>
+        )}
+
         {/* Main Prompt Hero */}
         <section style={{ display: "grid", gap: 20 }}>
           <h1
@@ -471,6 +636,144 @@ function PromptHubContent() {
               <p style={{ margin: 0, fontSize: 12, color: "#fda4af" }}>{error}</p>
             )}
           </form>
+
+          {/* Inline Video Preview directly under Prompt Box */}
+          {draftPreview && (
+            <div
+              data-testid="dashboard-draft-preview"
+              style={{
+                background: "#121216",
+                border: "1px solid #2e2e38",
+                borderRadius: 16,
+                padding: 20,
+                display: "grid",
+                gap: 16,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
+                  {draftPreview.title}
+                </h2>
+                {draftPreview.rendering && (
+                  <span style={{ fontSize: 12, color: "#38bdf8", fontWeight: 600 }}>
+                    Generating your video...
+                  </span>
+                )}
+              </div>
+
+              {draftPreview.rendering ? (
+                <div
+                  style={{
+                    height: 220,
+                    borderRadius: 12,
+                    background: "#18181d",
+                    border: "1px solid #27272a",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 14,
+                    padding: 24,
+                  }}
+                >
+                  <div style={{ fontSize: 14, fontWeight: 600, color: "#fafafa" }}>
+                    {progressLabel || "Generating your video..."} ({progressPct}%)
+                  </div>
+                  <div
+                    style={{
+                      width: "100%",
+                      maxWidth: 360,
+                      height: 8,
+                      borderRadius: 999,
+                      background: "#27272a",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${progressPct}%`,
+                        height: "100%",
+                        background: "linear-gradient(90deg, #38bdf8 0%, #6366f1 100%)",
+                        transition: "width 0.35s ease",
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : draftPreview.renderUrl && !draftPreview.renderUrl.includes("sceneflow.local") ? (
+                <video
+                  src={draftPreview.renderUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  style={{ width: "100%", maxHeight: 380, borderRadius: 12, background: "#000" }}
+                />
+              ) : null}
+
+              {!draftPreview.rendering && (
+                <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (workspaceId && userId) {
+                        await fetch(
+                          `/api/projects/${encodeURIComponent(draftPreview.projectId)}/approve`,
+                          {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ workspaceId, userId }),
+                          },
+                        ).catch(() => {});
+                        saveFunnelProgress(workspaceId, {
+                          baseVideoProjectId: draftPreview.projectId,
+                          baseVideoApproved: true,
+                        });
+                      }
+                      router.push("/library/characters");
+                    }}
+                    style={{
+                      padding: "9px 20px",
+                      borderRadius: 999,
+                      border: "none",
+                      background: "#10b981",
+                      color: "#09090b",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ✓ Valider &amp; Passer à l&apos;Avatar →
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (workspaceId && userId) {
+                        const qs = new URLSearchParams({ workspaceId, userId });
+                        await fetch(
+                          `/api/projects/${encodeURIComponent(draftPreview.projectId)}?${qs.toString()}`,
+                          { method: "DELETE" },
+                        ).catch(() => {});
+                        saveFunnelProgress(workspaceId, { baseVideoApproved: false });
+                      }
+                      setDraftPreview(null);
+                    }}
+                    style={{
+                      padding: "9px 20px",
+                      borderRadius: 999,
+                      border: "1px solid #7f1d1d",
+                      background: "transparent",
+                      color: "#fca5a5",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ✕ Reject
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Templates Strip below Prompt Box */}
@@ -497,7 +800,9 @@ function PromptHubContent() {
               >
                 {currentApp.badge}
               </span>
-              <strong style={{ fontSize: 14 }}>{currentApp.title} templates</strong>
+              <strong style={{ fontSize: 14 }}>
+                {currentApp.title} templates ({selectedTemplates.length}/10 sélectionnés)
+              </strong>
             </div>
             <Link
               href="/apps"
@@ -514,16 +819,18 @@ function PromptHubContent() {
               gap: 12,
             }}
           >
-            {(liveTemplates.length > 0 ? liveTemplates.slice(0, 4) : visibleTemplates).map((tpl) => {
+            {(liveTemplates.length > 0 ? liveTemplates.slice(0, 10) : visibleTemplates).map((tpl) => {
               const liveVideo =
                 "previewVideoUrl" in tpl && typeof tpl.previewVideoUrl === "string"
                   ? tpl.previewVideoUrl
                   : undefined;
+              const selectedIndex = selectedTemplates.findIndex((item) => item.id === tpl.id);
+              const isSelected = selectedIndex >= 0 || initialTemplateId === tpl.id;
               return (
                 <button
                   key={tpl.id}
                   type="button"
-                  onClick={() => applyTemplate(tpl, liveVideo)}
+                  onClick={() => toggleTemplate(tpl, liveVideo)}
                   style={{
                     position: "relative",
                     overflow: "hidden",
@@ -531,10 +838,8 @@ function PromptHubContent() {
                     padding: 16,
                     minHeight: 156,
                     borderRadius: 14,
-                    border:
-                      initialTemplateId === tpl.id
-                        ? "1.5px solid #6366f1"
-                        : "1px solid #27272a",
+                    border: isSelected ? "2px solid #6366f1" : "1px solid #27272a",
+                    boxShadow: isSelected ? "0 0 0 2px rgba(99,102,241,0.35)" : "none",
                     background: tpl.accentGradient,
                     color: "#fafafa",
                     cursor: "pointer",
