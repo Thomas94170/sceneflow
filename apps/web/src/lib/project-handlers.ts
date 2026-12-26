@@ -39,7 +39,12 @@ import {
   type AbHooksCheckpoint,
   type RenderJobCheckpoint,
 } from "@sceneflow/workers";
-import { generateAiBriefScript, resolvePixabayStockClip } from "./ai-brief-service";
+import {
+  generateAiBriefScript,
+  generateAiBrollImage,
+  resolvePixabayStockClip,
+  type AiShotPlan,
+} from "./ai-brief-service";
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
 import { repurposeProjectWithSaga, type RepurposeRenderer } from "./repurpose-service";
@@ -230,6 +235,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
 
       let effectiveBrief = body.briefText ?? "";
       let autoBgVideoUrl = trimmedBgVideoUrl;
+      let plannedShots: AiShotPlan[] | undefined;
 
       if (body.useAiScript) {
         const aiResult = await generateAiBriefScript({
@@ -243,6 +249,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         if (aiResult.mode === "ai" && aiResult.title) {
           finalProjectTitle = aiResult.title;
         }
+        plannedShots = aiResult.shots;
         if (!autoBgVideoUrl) {
           autoBgVideoUrl = await resolvePixabayStockClip(aiResult.stockQuery);
         }
@@ -259,8 +266,58 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         brandTone,
         activeRules,
       });
+
+      let segments = compiled.sceneGraph.segments;
+      if (plannedShots && plannedShots.length >= 2) {
+        let cursorMs = 0;
+        const shotMediaUrls = await Promise.all(
+          plannedShots.map(async (shot, idx) => {
+            if (shot.kind !== "broll_ai_image") {
+              return idx === 0 && autoBgVideoUrl ? autoBgVideoUrl : undefined;
+            }
+            if (autoBgVideoUrl) return autoBgVideoUrl;
+            const aiImg = await generateAiBrollImage(
+              shot.visualPrompt || shot.spokenText,
+              { aspectRatio: (body.aspectRatio === "16:9" ? "16:9" : "9:16") },
+            );
+            if (aiImg) return aiImg;
+            return resolvePixabayStockClip(shot.visualPrompt || shot.spokenText);
+          }),
+        );
+
+        segments = plannedShots.map((shot, idx) => {
+          const wordCount = Math.max(4, shot.spokenText.split(/\s+/).filter(Boolean).length);
+          const durationMs = Math.max(3000, Math.round((wordCount / 2.6) * 1000));
+          const startMs = cursorMs;
+          const endMs = startMs + durationMs;
+          cursorMs = endMs;
+          const isBroll = shot.kind === "broll_ai_image";
+          const mediaUrl = shotMediaUrls[idx];
+          return {
+            id: `seg-${idx + 1}`,
+            role: idx === 0 ? ("intro" as const) : ("body" as const),
+            startMs,
+            endMs,
+            scriptText: shot.spokenText,
+            spokenText: shot.spokenText,
+            emotionTag: idx === 0 ? ("curious" as const) : ("confident" as const),
+            skipLipSyncOnFullBroll: isBroll,
+            brollMediaUrl: mediaUrl,
+            avatarOverlay: isBroll
+              ? { enabled: false, shape: "circle" as const, position: "bottom-right" as const, size: "M" as const }
+              : undefined,
+            backgroundAudioMode: "duck_20db" as const,
+            backgroundFit: "cover" as const,
+            startOffsetSec: 0,
+            words: [],
+            citations: [],
+          };
+        });
+      }
+
       compiledSceneGraph = {
         ...compiled.sceneGraph,
+        segments,
         appId: body.appId?.trim() || undefined,
         voiceId: body.voiceId?.trim() || undefined,
         durationMode: body.durationMode ?? "auto",
@@ -269,7 +326,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         endBehavior: body.endBehavior ?? "stop_on_speech_end",
         cutAtSec: body.cutAtSec,
       };
-      if (autoBgVideoUrl) {
+      if (autoBgVideoUrl && (!plannedShots || plannedShots.length < 2)) {
         compiledSceneGraph = {
           ...compiledSceneGraph,
           segments: compiledSceneGraph.segments.map((seg) => ({

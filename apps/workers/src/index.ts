@@ -16,6 +16,23 @@ type WordTimestamp = SceneSegment["words"][number];
 
 export const MAX_RENDER_SEGMENTS = 30;
 
+export function isImageMediaUrl(url?: string | null): boolean {
+  if (!url) return false;
+  if (url.startsWith("data:image/")) return true;
+  return /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(url);
+}
+
+export function buildKenBurnsFilter(
+  aspectRatio: "9:16" | "16:9" | "4:5",
+  durationSec: number,
+  fps = 30,
+): string {
+  const frames = Math.max(30, Math.round(durationSec * fps));
+  const size =
+    aspectRatio === "16:9" ? "1920x1080" : aspectRatio === "4:5" ? "1080x1350" : "1080x1920";
+  return `scale=2400:-1,zoompan=z='min(zoom+0.0012,1.18)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${size}:fps=${fps}`;
+}
+
 export interface RenderSegmentCheckpointEntry {
   segment: SceneSegment;
   avatarCallsMade: number;
@@ -111,6 +128,7 @@ export async function runSegmentedRenderJob(
       Boolean(segment.brollMediaUrl) && segment.backgroundAudioMode === "original_only";
 
     const shouldSkipLipSync =
+      input.sceneGraph.characterId === "voiceover-default" ||
       segment.skipLipSyncOnFullBroll ||
       segment.avatarOverlay?.enabled === false ||
       useOriginalBrollAudio;
@@ -204,6 +222,10 @@ export async function runSegmentedRenderJob(
     .map((s) => s.avatarVideoUrl)
     .filter((u): u is string => Boolean(u && !u.includes("sceneflow.local")));
 
+  const fallbackPlayableBroll = updatedSegments
+    .map((s) => s.brollMediaUrl)
+    .find((u): u is string => Boolean(u && !isImageMediaUrl(u) && !u.includes("sceneflow.local")));
+
   let concatenatedUrl: string | undefined;
   if (!input.uploadToR2 && realSegmentVideos.length >= 2) {
     const merged = await concatModalVideos(realSegmentVideos, { backoffMs: retryOpts.backoffMs });
@@ -212,7 +234,10 @@ export async function runSegmentedRenderJob(
 
   let renderUrl = input.uploadToR2
     ? await withBoundedRetry(() => input.uploadToR2!(r2Key), retryOpts)
-    : concatenatedUrl ?? realSegmentVideos[0] ?? `https://r2.sceneflow.local/${r2Key}`;
+    : concatenatedUrl ??
+      realSegmentVideos[0] ??
+      fallbackPlayableBroll ??
+      `https://r2.sceneflow.local/${r2Key}`;
 
   const brollTracks = input.sceneGraph.brollTracks ?? [];
   const enabledCitations = updatedSegments.flatMap((s) =>

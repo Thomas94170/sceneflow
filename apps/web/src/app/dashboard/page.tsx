@@ -38,7 +38,22 @@ function PromptHubContent() {
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   const [liveTemplates, setLiveTemplates] = useState<HydratedTemplate[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [progressPct, setProgressPct] = useState(0);
+  const [progressLabel, setProgressLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [draftPreview, setDraftPreview] = useState<{
+    projectId: string;
+    title: string;
+    segments: Array<{
+      id: string;
+      spokenText?: string;
+      scriptText?: string;
+      skipLipSyncOnFullBroll?: boolean;
+      brollMediaUrl?: string;
+    }>;
+    renderUrl?: string | null;
+    rendering?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const appParam = searchParams.get("app");
@@ -126,11 +141,28 @@ function PromptHubContent() {
     }
 
     setSubmitting(true);
+    setProgressPct(12);
+    setProgressLabel("Writing AI script & selecting visuals...");
+    setDraftPreview({
+      projectId: "pending",
+      title: "Generating your video...",
+      segments: [],
+      renderUrl: null,
+      rendering: true,
+    });
+
+    const progressTimer = setInterval(() => {
+      setProgressPct((prev) => (prev < 90 ? prev + 4 : prev));
+    }, 600);
+
     try {
       const isUrl = /^https?:\/\/\S+$/i.test(trimmed);
       const derivedTitle = isUrl
         ? `${currentApp.title} — ${new URL(trimmed).hostname}`
         : trimmed.split(/[.!?\n]/)[0]?.slice(0, 56).trim() || currentApp.title;
+
+      const fallbackTemplateVideo = liveTemplates.find((t) => t.previewVideoUrl)?.previewVideoUrl;
+      const effectiveBgVideoUrl = backgroundVideoUrl || fallbackTemplateVideo || undefined;
 
       const res = await fetch("/api/projects", {
         method: "POST",
@@ -144,23 +176,61 @@ function PromptHubContent() {
           generateAbHooks,
           briefText: isUrl ? `Create a video summarizing: ${trimmed}` : trimmed,
           sourceUrl: isUrl ? trimmed : undefined,
-          backgroundVideoUrl: backgroundVideoUrl || undefined,
+          backgroundVideoUrl: effectiveBgVideoUrl,
           aspectRatio,
           durationMode,
           targetDurationSec: durationMode === "manual" ? targetDurationSec : undefined,
         }),
       });
 
-      const data = (await res.json()) as { project?: { id: string }; error?: string };
+      const data = (await res.json()) as {
+        project?: { id: string; title: string };
+        error?: string;
+      };
       if (!res.ok || !data.project?.id) {
         setError(data.error ?? "Unable to create video project.");
+        setDraftPreview(null);
         return;
       }
 
-      router.push(`/projects/${data.project.id}/edit`);
+      setProgressPct(62);
+      setProgressLabel("Rendering voice & assembling video...");
+      setDraftPreview({
+        projectId: data.project.id,
+        title: data.project.title,
+        segments: [],
+        renderUrl: null,
+        rendering: true,
+      });
+
+      const renderRes = await fetch(
+        `/api/projects/${encodeURIComponent(data.project.id)}/render`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workspaceId, userId }),
+        },
+      );
+      const renderData = (await renderRes.json()) as { renderUrl?: string; error?: string };
+      if (!renderRes.ok) {
+        setError(renderData.error ?? "Video generation failed.");
+        setDraftPreview(null);
+        return;
+      }
+
+      setProgressPct(100);
+      setDraftPreview({
+        projectId: data.project.id,
+        title: data.project.title,
+        segments: [],
+        renderUrl: renderData.renderUrl ?? null,
+        rendering: false,
+      });
     } catch {
       setError("Network error while creating your video project.");
+      setDraftPreview(null);
     } finally {
+      clearInterval(progressTimer);
       setSubmitting(false);
     }
   }
@@ -471,6 +541,139 @@ function PromptHubContent() {
               <p style={{ margin: 0, fontSize: 12, color: "#fda4af" }}>{error}</p>
             )}
           </form>
+
+          {/* Inline Video Preview directly under Prompt Box */}
+          {draftPreview && (
+            <div
+              data-testid="dashboard-draft-preview"
+              style={{
+                background: "#121216",
+                border: "1px solid #2e2e38",
+                borderRadius: 16,
+                padding: 20,
+                display: "grid",
+                gap: 16,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
+                  {draftPreview.title}
+                </h2>
+                {draftPreview.rendering && (
+                  <span style={{ fontSize: 12, color: "#38bdf8", fontWeight: 600 }}>
+                    Generating your video...
+                  </span>
+                )}
+              </div>
+
+              {draftPreview.rendering ? (
+                <div
+                  style={{
+                    height: 220,
+                    borderRadius: 12,
+                    background: "#18181d",
+                    border: "1px solid #27272a",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 14,
+                    padding: 24,
+                  }}
+                >
+                  <div style={{ fontSize: 14, fontWeight: 600, color: "#fafafa" }}>
+                    {progressLabel || "Generating your video..."} ({progressPct}%)
+                  </div>
+                  <div
+                    style={{
+                      width: "100%",
+                      maxWidth: 360,
+                      height: 8,
+                      borderRadius: 999,
+                      background: "#27272a",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${progressPct}%`,
+                        height: "100%",
+                        background: "linear-gradient(90deg, #38bdf8 0%, #6366f1 100%)",
+                        transition: "width 0.35s ease",
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : draftPreview.renderUrl && !draftPreview.renderUrl.includes("sceneflow.local") ? (
+                <video
+                  src={draftPreview.renderUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  style={{ width: "100%", maxHeight: 380, borderRadius: 12, background: "#000" }}
+                />
+              ) : null}
+
+              {!draftPreview.rendering && (
+                <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (workspaceId && userId) {
+                        await fetch(
+                          `/api/projects/${encodeURIComponent(draftPreview.projectId)}/approve`,
+                          {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ workspaceId, userId }),
+                          },
+                        ).catch(() => {});
+                      }
+                      router.push(`/projects/${draftPreview.projectId}/edit`);
+                    }}
+                    style={{
+                      padding: "9px 20px",
+                      borderRadius: 999,
+                      border: "none",
+                      background: "#10b981",
+                      color: "#09090b",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ✓ Accept &amp; Save
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (workspaceId && userId) {
+                        const qs = new URLSearchParams({ workspaceId, userId });
+                        await fetch(
+                          `/api/projects/${encodeURIComponent(draftPreview.projectId)}?${qs.toString()}`,
+                          { method: "DELETE" },
+                        ).catch(() => {});
+                      }
+                      setDraftPreview(null);
+                    }}
+                    style={{
+                      padding: "9px 20px",
+                      borderRadius: 999,
+                      border: "1px solid #7f1d1d",
+                      background: "transparent",
+                      color: "#fca5a5",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ✕ Reject
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Templates Strip below Prompt Box */}

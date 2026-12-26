@@ -1023,6 +1023,26 @@ export default function ProjectStudioEditPage({
 
                 {selected && (
                   <div style={{ borderTop: "1px solid #27272a", paddingTop: 10, display: "grid", gap: 10 }}>
+                    {seg.brollMediaUrl &&
+                      (seg.brollMediaUrl.startsWith("data:image/") ||
+                        /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(seg.brollMediaUrl)) && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <img
+                            src={seg.brollMediaUrl}
+                            alt={`AI B-Roll for ${seg.id}`}
+                            style={{
+                              width: 72,
+                              height: 72,
+                              borderRadius: 8,
+                              objectFit: "cover",
+                              border: "1px solid #3f3f46",
+                            }}
+                          />
+                          <span style={{ fontSize: 11, color: "#a1a1aa" }}>
+                            AI Illustration Image (Ken Burns zoom/pan enabled on render)
+                          </span>
+                        </div>
+                      )}
                     <VideoUploadInput
                       workspaceId={selected.workspaceId}
                       userId={selected.userId}
