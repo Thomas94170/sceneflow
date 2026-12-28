@@ -14,6 +14,11 @@ import {
   isStepUnlocked,
   readFunnelProgress,
 } from "@/lib/funnel-state";
+import {
+  insertImageClipAtPlayhead,
+  splitBrollClipAtPlayhead,
+  splitSegmentAtPlayhead,
+} from "@/lib/nle-timeline-ops";
 import type {
   AspectRatio,
   BrollTrackClip,
@@ -247,6 +252,10 @@ export default function ProjectStudioEditPage({
     (c) => playheadMs >= c.startMs && playheadMs <= c.endMs,
   );
 
+  const activeClaims = claims.filter(
+    (c) => c.overlayEnabled && playheadMs >= c.timecodeStartMs && playheadMs <= c.timecodeEndMs,
+  );
+
   const activeAvatar = characters.find(
     (c) => c.id === (funnelProgress?.avatarCharacterId ?? sceneGraph?.characterId),
   );
@@ -339,6 +348,8 @@ export default function ProjectStudioEditPage({
         }}
       >
         <MediaBinPanel
+          workspaceId={selected?.workspaceId}
+          userId={selected?.userId}
           brollTracks={sceneGraph?.brollTracks ?? []}
           segments={sceneGraph?.segments ?? []}
           captionSize={sceneGraph?.captionStyle?.size ?? "M"}
@@ -351,6 +362,15 @@ export default function ProjectStudioEditPage({
                 ...(prev.brollTracks ?? []),
                 { ...clip, id: `clip-${Date.now()}` },
               ],
+            }))
+          }
+          onInsertImageAtPlayhead={(input) =>
+            updateSceneGraph((prev) => ({
+              ...prev,
+              brollTracks: insertImageClipAtPlayhead(prev.brollTracks ?? [], {
+                ...input,
+                playheadMs,
+              }),
             }))
           }
           onRemoveBrollClip={(id) =>
@@ -414,6 +434,7 @@ export default function ProjectStudioEditPage({
           playing={playing}
           activeSegment={activeSegment}
           activeBroll={activeBroll}
+          activeClaims={activeClaims}
           avatarMediaUrl={activeAvatar?.baseImageUrl ?? null}
           captionStyle={sceneGraph?.captionStyle}
           brandKit={brandKit}
@@ -422,6 +443,16 @@ export default function ProjectStudioEditPage({
             setPlaying(false);
             setPlayheadMs(ms);
           }}
+          onChangeCaptionPosition={(xPct, yPct) =>
+            updateSceneGraph((prev) => ({
+              ...prev,
+              captionStyle: {
+                size: prev.captionStyle?.size ?? "M",
+                xPct,
+                yPct,
+              },
+            }))
+          }
         />
       </div>
 
@@ -430,10 +461,18 @@ export default function ProjectStudioEditPage({
         totalDurationMs={totalDurationMs}
         brollTracks={sceneGraph?.brollTracks ?? []}
         segments={sceneGraph?.segments ?? []}
+        claims={claims}
         onSeek={(ms) => {
           setPlaying(false);
           setPlayheadMs(ms);
         }}
+        onSplitAtPlayhead={() =>
+          updateSceneGraph((prev) => ({
+            ...prev,
+            brollTracks: splitBrollClipAtPlayhead(prev.brollTracks ?? [], playheadMs),
+            segments: splitSegmentAtPlayhead(prev.segments, playheadMs),
+          }))
+        }
         onAddAvatarAppearance={() =>
           updateSceneGraph((prev) => {
             const lastEnd = prev.segments[prev.segments.length - 1]?.endMs ?? 0;

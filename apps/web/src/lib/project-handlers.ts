@@ -252,6 +252,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
           appId: body.appId?.trim(),
           language: starterVoice?.language ?? "en",
           generateAbHooks: body.generateAbHooks,
+          targetDurationSec: body.targetDurationSec,
         });
         effectiveBrief = `${aiResult.introText} ${aiResult.bodyText}`;
         if (aiResult.mode === "ai" && aiResult.title) {
@@ -280,6 +281,9 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
         let cursorMs = 0;
         const shotMediaUrls = await Promise.all(
           plannedShots.map(async (shot, idx) => {
+            if (validTemplateUrls.length > 0) {
+              return validTemplateUrls[idx % validTemplateUrls.length];
+            }
             if (shot.kind !== "broll_ai_image") {
               return idx === 0 && autoBgVideoUrl ? autoBgVideoUrl : undefined;
             }
@@ -293,9 +297,30 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
           }),
         );
 
-        segments = plannedShots.map((shot, idx) => {
+        // Ensure at least 1 segment per selected template when user picked multiple templates
+        const effectiveShots = [...plannedShots];
+        while (validTemplateUrls.length > effectiveShots.length) {
+          const extraIdx = effectiveShots.length;
+          effectiveShots.push({
+            kind: "broll_ai_image",
+            spokenText: plannedShots[extraIdx % plannedShots.length].spokenText,
+            visualPrompt: plannedShots[extraIdx % plannedShots.length].visualPrompt,
+          });
+          shotMediaUrls.push(validTemplateUrls[extraIdx % validTemplateUrls.length]);
+        }
+
+        const requestedSecMatch = body.briefText?.match(/(\d{2,3})\s*(?:secondes?|sec|s)\b/i);
+        const requestedTotalMs = requestedSecMatch
+          ? Math.min(180_000, Math.max(10_000, Number(requestedSecMatch[1]) * 1000))
+          : 0;
+        const minPerShotMs =
+          requestedTotalMs > 0
+            ? Math.max(3500, Math.round(requestedTotalMs / effectiveShots.length))
+            : 4000;
+
+        segments = effectiveShots.map((shot, idx) => {
           const wordCount = Math.max(4, shot.spokenText.split(/\s+/).filter(Boolean).length);
-          const durationMs = Math.max(3000, Math.round((wordCount / 2.6) * 1000));
+          const durationMs = Math.max(minPerShotMs, Math.round((wordCount / 2.6) * 1000));
           const startMs = cursorMs;
           const endMs = startMs + durationMs;
           cursorMs = endMs;

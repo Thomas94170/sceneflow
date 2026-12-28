@@ -11,6 +11,7 @@ import {
   type StarterTemplate,
 } from "@/lib/apps-catalog";
 import { FunnelStepper } from "@/components/FunnelStepper";
+import { VideoUploadInput } from "@/components/VideoUploadInput";
 import { readClientSession } from "@/lib/client-session";
 import { readFunnelProgress, saveFunnelProgress } from "@/lib/funnel-state";
 import type { HydratedTemplate } from "@/lib/templates-handlers";
@@ -43,6 +44,9 @@ function PromptHubContent() {
     Array<{ id: string; title: string; videoUrl?: string; aspectRatio: "9:16" | "16:9" | "4:5" }>
   >([]);
   const [brandValidated, setBrandValidated] = useState(true);
+  const [userVideos, setUserVideos] = useState<
+    Array<{ id: string; title: string; fileUrl: string; mediaType: string }>
+  >([]);
   const [submitting, setSubmitting] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [progressLabel, setProgressLabel] = useState("");
@@ -129,6 +133,13 @@ function PromptHubContent() {
           .then((r) => (r.ok ? r.json() : null))
           .then((b: { creditBalance?: number } | null) => {
             if (typeof b?.creditBalance === "number") setCreditBalance(b.creditBalance);
+          })
+          .catch(() => {});
+
+        fetch(`/api/library/files?${qs.toString()}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((f: { files?: Array<{ id: string; title: string; fileUrl: string; mediaType: string }> } | null) => {
+            setUserVideos((f?.files ?? []).filter((item) => item.mediaType === "video"));
           })
           .catch(() => {});
       })
@@ -910,6 +921,101 @@ function PromptHubContent() {
               Browse all 15 templates →
             </Link>
           </div>
+
+          {workspaceId && userId && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: 16,
+                borderRadius: 14,
+                border: "1px solid #27272a",
+                background: "#111115",
+                display: "grid",
+                gap: 12,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <strong style={{ fontSize: 14 }}>Mes vidéos uploadées ({userVideos.length})</strong>
+                <Link href="/library/files" style={{ fontSize: 12, color: "#a1a1aa", textDecoration: "none" }}>
+                  Gérer dans Files →
+                </Link>
+              </div>
+
+              <VideoUploadInput
+                workspaceId={workspaceId}
+                userId={userId}
+                label="+ Uploader ma vidéo (.mp4, .mov, .webm)"
+                onUploaded={async (publicUrl) => {
+                  const title = `Ma vidéo ${userVideos.length + 1}`;
+                  const res = await fetch("/api/library/files", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      workspaceId,
+                      userId,
+                      title,
+                      mediaType: "video",
+                      fileUrl: publicUrl,
+                    }),
+                  });
+                  const created = (await res.json()) as {
+                    file?: { id: string; title: string; fileUrl: string; mediaType: string };
+                  };
+                  const item = created.file ?? {
+                    id: `local-${Date.now()}`,
+                    title,
+                    fileUrl: publicUrl,
+                    mediaType: "video",
+                  };
+                  setUserVideos((prev) => [item, ...prev]);
+                  setSelectedTemplates((prev) =>
+                    prev.length < 10
+                      ? [...prev, { id: item.id, title: item.title, videoUrl: item.fileUrl, aspectRatio }]
+                      : prev,
+                  );
+                }}
+              />
+
+              {userVideos.length > 0 && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {userVideos.map((vid) => {
+                    const isPicked = selectedTemplates.some((t) => t.id === vid.id);
+                    return (
+                      <button
+                        key={vid.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTemplates((prev) => {
+                            if (prev.some((t) => t.id === vid.id)) {
+                              return prev.filter((t) => t.id !== vid.id);
+                            }
+                            if (prev.length >= 10) {
+                              setError("Maximum 10 vidéos sélectionnables.");
+                              return prev;
+                            }
+                            return [...prev, { id: vid.id, title: vid.title, videoUrl: vid.fileUrl, aspectRatio }];
+                          });
+                        }}
+                        style={{
+                          padding: "7px 12px",
+                          borderRadius: 999,
+                          border: isPicked ? "1.5px solid #6366f1" : "1px solid #27272a",
+                          background: isPicked ? "#312e81" : "#18181b",
+                          color: "#fafafa",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {isPicked ? "✓ " : "🎬 "}
+                        {vid.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </section>
       </div>
     </div>

@@ -12,6 +12,7 @@ export interface AiBriefInput {
   appId?: string;
   language?: VoiceLanguage;
   generateAbHooks?: boolean;
+  targetDurationSec?: number;
 }
 
 export interface AiBriefResult {
@@ -83,6 +84,14 @@ export async function generateAiBriefScript(
     ? `User prompt: ${input.briefText}\n\nArticle excerpt (${input.sourceUrl}):\n${urlContent}`
     : input.briefText;
 
+  const durationMatch = input.briefText.match(/(\d{2,3})\s*(?:secondes?|sec|s)\b/i);
+  const resolvedDurationSec =
+    input.targetDurationSec ?? (durationMatch ? Number(durationMatch[1]) : undefined);
+  const durationInstruction =
+    resolvedDurationSec && resolvedDurationSec >= 10
+      ? ` Target total spoken duration: ~${resolvedDurationSec} seconds (~${Math.round(resolvedDurationSec * 2.5)} spoken words total across all shots).`
+      : "";
+
   const endpoint = openaiKey
     ? "https://api.openai.com/v1/chat/completions"
     : openrouterKey
@@ -112,7 +121,8 @@ export async function generateAiBriefScript(
                 `bodyText (2-4 crisp spoken sentences), hookA (variant opening), hookB (contrasting variant opening), ` +
                 `stockQuery (2-4 English keywords for Pixabay B-roll), and shots (array of 5 alternating objects: ` +
                 `{"kind": "face_cam" | "broll_ai_image", "spokenText": "...", "visualPrompt": "English image prompt for broll_ai_image"}). ` +
-                `Alternate face_cam and broll_ai_image so the presenter appears 3 times (start, middle, end).`,
+                `Alternate face_cam and broll_ai_image so the presenter appears 3 times (start, middle, end).` +
+                durationInstruction,
             },
             { role: "user", content: combinedSource.slice(0, 5000) },
           ],
