@@ -174,7 +174,19 @@ export default function LibraryCharactersPage() {
         webcamVideoRef.current.srcObject = stream;
       }
       chunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
+      const preferredTypes = [
+        "video/mp4;codecs=avc1,mp4a.40.2",
+        "video/mp4",
+        "video/webm;codecs=vp8,opus",
+        "video/webm",
+      ];
+      const supportedType =
+        typeof MediaRecorder.isTypeSupported === "function"
+          ? preferredTypes.find((t) => MediaRecorder.isTypeSupported(t))
+          : undefined;
+      const recorder = supportedType
+        ? new MediaRecorder(stream, { mimeType: supportedType })
+        : new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
       const startedAt = Date.now();
       setElapsedSec(0);
@@ -198,8 +210,14 @@ export default function LibraryCharactersPage() {
           });
           return;
         }
-        const blob = new Blob(chunksRef.current, { type: "video/webm" });
-        void uploadCalibrationBlob(blob, `webcam-twin-${Date.now()}.webm`, durationSec);
+        const actualMime = recorder.mimeType || supportedType || "video/mp4";
+        const isMp4 = actualMime.toLowerCase().includes("mp4");
+        const blob = new Blob(chunksRef.current, { type: actualMime });
+        void uploadCalibrationBlob(
+          blob,
+          `webcam-twin-${Date.now()}.${isMp4 ? "mp4" : "webm"}`,
+          durationSec,
+        );
       };
 
       recorder.start(500);
@@ -843,10 +861,12 @@ export default function LibraryCharactersPage() {
                 {c.avatarType === "video_twin" && c.referenceVideoUrl ? (
                   <video
                     src={c.referenceVideoUrl}
+                    controls
                     autoPlay
                     loop
                     muted
                     playsInline
+                    preload="metadata"
                     style={{
                       width: "100%",
                       height: "100%",
@@ -901,41 +921,108 @@ export default function LibraryCharactersPage() {
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!selected) return;
-                    const next = saveFunnelProgress(selected.workspaceId, {
-                      avatarCharacterId: c.id,
-                      avatarVoiceId: c.voiceProviderConfig?.providerId,
-                      avatarValidated: true,
-                    });
-                    setFunnelProgress(next);
-                    if (next.baseVideoApproved && next.baseVideoProjectId) {
-                      router.push(`/projects/${encodeURIComponent(next.baseVideoProjectId)}/edit`);
-                    } else {
-                      router.push("/dashboard");
-                    }
-                  }}
-                  style={{
-                    textAlign: "center",
-                    fontSize: 12,
-                    padding: "8px 12px",
-                    borderRadius: 999,
-                    border: "none",
-                    background:
-                      funnelProgress?.baseVideoApproved && funnelProgress?.baseVideoProjectId
-                        ? "#10b981"
-                        : "#fafafa",
-                    color: "#09090b",
-                    cursor: "pointer",
-                    fontWeight: 700,
-                  }}
-                >
-                  {funnelProgress?.baseVideoApproved && funnelProgress?.baseVideoProjectId
-                    ? "Utiliser & Ouvrir l'Éditeur →"
-                    : "Use in Video →"}
-                </button>
+                {(c.voiceProviderConfig?.previewAudioUrl || c.extractedVoiceRefUrl) &&
+                  !(c.voiceProviderConfig?.previewAudioUrl ?? "").includes("sceneflow.local") && (
+                    <div style={{ display: "grid", gap: 4 }}>
+                      <span style={{ fontSize: 11, color: "#a1a1aa" }}>
+                        🔊 Écouter la voix clonée
+                      </span>
+                      <audio
+                        controls
+                        preload="none"
+                        src={
+                          c.voiceProviderConfig?.previewAudioUrl &&
+                          !c.voiceProviderConfig.previewAudioUrl.includes("sceneflow.local")
+                            ? c.voiceProviderConfig.previewAudioUrl
+                            : (c.extractedVoiceRefUrl ?? undefined)
+                        }
+                        style={{ width: "100%", height: 32 }}
+                      />
+                    </div>
+                  )}
+
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!selected) return;
+                      const next = saveFunnelProgress(selected.workspaceId, {
+                        avatarCharacterId: c.id,
+                        avatarVoiceId: c.voiceProviderConfig?.providerId,
+                        avatarValidated: true,
+                      });
+                      setFunnelProgress(next);
+                      if (next.baseVideoApproved && next.baseVideoProjectId) {
+                        router.push(`/projects/${encodeURIComponent(next.baseVideoProjectId)}/edit`);
+                      } else {
+                        router.push("/dashboard");
+                      }
+                    }}
+                    style={{
+                      flex: 1,
+                      textAlign: "center",
+                      fontSize: 12,
+                      padding: "8px 12px",
+                      borderRadius: 999,
+                      border: "none",
+                      background:
+                        funnelProgress?.baseVideoApproved && funnelProgress?.baseVideoProjectId
+                          ? "#10b981"
+                          : "#fafafa",
+                      color: "#09090b",
+                      cursor: "pointer",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {funnelProgress?.baseVideoApproved && funnelProgress?.baseVideoProjectId
+                      ? "Utiliser & Ouvrir l'Éditeur →"
+                      : "Use in Video →"}
+                  </button>
+
+                  <button
+                    type="button"
+                    title="Supprimer cet avatar"
+                    onClick={async () => {
+                      if (!selected) return;
+                      setStatus(null);
+                      const qs = new URLSearchParams({
+                        workspaceId: selected.workspaceId,
+                        userId: selected.userId,
+                      });
+                      const res = await fetch(
+                        `/api/library/characters/${encodeURIComponent(c.id)}?${qs.toString()}`,
+                        { method: "DELETE" },
+                      );
+                      if (!res.ok) {
+                        const data = (await res.json()) as { error?: string };
+                        setStatus({ type: "error", text: data.error ?? "Suppression impossible." });
+                        return;
+                      }
+                      setCharacters((prev) => prev.filter((item) => item.id !== c.id));
+                      if (funnelProgress?.avatarCharacterId === c.id) {
+                        const next = saveFunnelProgress(selected.workspaceId, {
+                          avatarCharacterId: undefined,
+                          avatarVoiceId: undefined,
+                          avatarValidated: false,
+                        });
+                        setFunnelProgress(next);
+                      }
+                      setStatus({ type: "ok", text: `Avatar "${c.name}" supprimé.` });
+                    }}
+                    style={{
+                      padding: "8px 12px",
+                      borderRadius: 999,
+                      border: "1px solid #7f1d1d",
+                      background: "transparent",
+                      color: "#fca5a5",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Supprimer
+                  </button>
+                </div>
               </div>
             </article>
           );

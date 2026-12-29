@@ -14,6 +14,8 @@ import { FunnelStepper } from "@/components/FunnelStepper";
 import { VideoUploadInput } from "@/components/VideoUploadInput";
 import { readClientSession } from "@/lib/client-session";
 import { readFunnelProgress, saveFunnelProgress } from "@/lib/funnel-state";
+import { applyEditedScriptToSegments, canProceedToAvatar } from "@/lib/base-video-approval";
+import type { SceneGraph } from "@sceneflow/timeline-schema";
 import type { HydratedTemplate } from "@/lib/templates-handlers";
 
 function PromptHubContent() {
@@ -54,6 +56,15 @@ function PromptHubContent() {
   const [draftPreview, setDraftPreview] = useState<{
     projectId: string;
     title: string;
+    sceneGraph?: SceneGraph;
+    editedScript?: string;
+    voiceAudioUrl?: string | null;
+    voiceAudioTracks?: string[];
+    activeAudioIndex?: number;
+    playingAllAudio?: boolean;
+    voiceLoading?: boolean;
+    voiceApproved?: boolean;
+    videoApproved?: boolean;
     segments: Array<{
       id: string;
       spokenText?: string;
@@ -251,6 +262,7 @@ function PromptHubContent() {
 
       const data = (await res.json()) as {
         project?: { id: string; title: string };
+        sceneGraph?: SceneGraph;
         error?: string;
       };
       if (!res.ok || !data.project?.id) {
@@ -259,24 +271,46 @@ function PromptHubContent() {
         return;
       }
 
+      const initialScript = (data.sceneGraph?.segments ?? [])
+        .map((s) => s.scriptText)
+        .filter(Boolean)
+        .join("\n");
+
       setProgressPct(62);
       setProgressLabel("Rendering voice & assembling video...");
       setDraftPreview({
         projectId: data.project.id,
         title: data.project.title,
+        sceneGraph: data.sceneGraph,
+        editedScript: initialScript,
+        voiceAudioUrl: null,
+        voiceLoading: true,
+        voiceApproved: false,
+        videoApproved: false,
         segments: [],
         renderUrl: null,
         rendering: true,
       });
 
-      const renderRes = await fetch(
-        `/api/projects/${encodeURIComponent(data.project.id)}/render`,
-        {
+      const [voiceRes, renderRes] = await Promise.all([
+        fetch(`/api/projects/${encodeURIComponent(data.project.id)}/voice-preview`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workspaceId, userId, sceneGraph: data.sceneGraph }),
+        }).catch(() => null),
+        fetch(`/api/projects/${encodeURIComponent(data.project.id)}/render`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ workspaceId, userId }),
-        },
-      );
+        }),
+      ]);
+
+      const voiceData = voiceRes?.ok
+        ? ((await voiceRes.json()) as {
+            audioTracks?: Array<{ audioUrl: string }>;
+            sceneGraph?: SceneGraph;
+          })
+        : null;
       const renderData = (await renderRes.json()) as { renderUrl?: string; error?: string };
       if (!renderRes.ok) {
         setError(renderData.error ?? "Video generation failed.");
@@ -284,10 +318,24 @@ function PromptHubContent() {
         return;
       }
 
+      const playableTracks = (voiceData?.audioTracks ?? [])
+        .map((t) => t.audioUrl)
+        .filter((u): u is string => Boolean(u && !u.includes("sceneflow.local")));
+      const firstAudio = playableTracks[0] ?? voiceData?.audioTracks?.[0]?.audioUrl ?? null;
+
       setProgressPct(100);
       setDraftPreview({
         projectId: data.project.id,
         title: data.project.title,
+        sceneGraph: voiceData?.sceneGraph ?? data.sceneGraph,
+        editedScript: initialScript,
+        voiceAudioUrl: firstAudio,
+        voiceAudioTracks: playableTracks,
+        activeAudioIndex: 0,
+        playingAllAudio: false,
+        voiceLoading: false,
+        voiceApproved: false,
+        videoApproved: false,
         segments: [],
         renderUrl: renderData.renderUrl ?? null,
         rendering: false,
@@ -710,26 +758,366 @@ function PromptHubContent() {
                     />
                   </div>
                 </div>
-              ) : draftPreview.renderUrl && !draftPreview.renderUrl.includes("sceneflow.local") ? (
-                <video
-                  src={draftPreview.renderUrl}
-                  controls
-                  autoPlay
-                  playsInline
-                  style={{ width: "100%", maxHeight: 380, borderRadius: 12, background: "#000" }}
-                />
-              ) : null}
+              ) : (
+                <div style={{ display: "grid", gap: 16 }}>
+                  {/* Card 1: Script & Voice (independent approval) */}
+                  <div
+                    style={{
+                      padding: 16,
+                      borderRadius: 12,
+                      background: "#18181d",
+                      border: draftPreview.voiceApproved
+                        ? "1.5px solid #10b981"
+                        : "1px solid #27272a",
+                      display: "grid",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong style={{ fontSize: 13 }}>1. Script &amp; Voix</strong>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: draftPreview.voiceApproved ? "#34d399" : "#a1a1aa",
+                        }}
+                      >
+                        {draftPreview.voiceApproved ? "✓ Voix validée" : "À écouter & valider"}
+                      </span>
+                    </div>
+
+                    <textarea
+                      rows={4}
+                      value={draftPreview.editedScript ?? ""}
+                      onChange={(e) =>
+                        setDraftPreview((prev) =>
+                          prev
+                            ? { ...prev, editedScript: e.target.value, voiceApproved: false }
+                            : prev,
+                        )
+                      }
+                      placeholder="Texte lu par la voix..."
+                      style={{
+                        width: "100%",
+                        padding: 10,
+                        borderRadius: 8,
+                        border: "1px solid #27272a",
+                        background: "#09090b",
+                        color: "#fafafa",
+                        fontSize: 13,
+                        lineHeight: 1.45,
+                        resize: "vertical",
+                      }}
+                    />
+
+                    {draftPreview.voiceAudioUrl &&
+                      !draftPreview.voiceAudioUrl.includes("sceneflow.local") && (
+                        <div style={{ display: "grid", gap: 8 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            {(draftPreview.voiceAudioTracks?.length ?? 0) > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftPreview((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          activeAudioIndex: 0,
+                                          playingAllAudio: true,
+                                          voiceAudioUrl: prev.voiceAudioTracks?.[0] ?? prev.voiceAudioUrl,
+                                        }
+                                      : prev,
+                                  )
+                                }
+                                style={{
+                                  padding: "6px 12px",
+                                  borderRadius: 999,
+                                  border: "1px solid #6366f1",
+                                  background: draftPreview.playingAllAudio ? "#312e81" : "#1e1b4b",
+                                  color: "#e0e7ff",
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                ▶ Tout écouter ({draftPreview.voiceAudioTracks?.length} segments)
+                              </button>
+                            )}
+                            {(draftPreview.voiceAudioTracks?.length ?? 0) > 1 && (
+                              <span style={{ fontSize: 11, color: "#a1a1aa" }}>
+                                Segment {(draftPreview.activeAudioIndex ?? 0) + 1} /{" "}
+                                {draftPreview.voiceAudioTracks?.length}
+                              </span>
+                            )}
+                          </div>
+                          <audio
+                            key={`${draftPreview.activeAudioIndex ?? 0}-${draftPreview.voiceAudioUrl}`}
+                            controls
+                            autoPlay={Boolean(draftPreview.playingAllAudio)}
+                            src={draftPreview.voiceAudioUrl}
+                            onEnded={() => {
+                              setDraftPreview((prev) => {
+                                if (!prev?.playingAllAudio || !prev.voiceAudioTracks?.length) {
+                                  return prev ? { ...prev, playingAllAudio: false } : prev;
+                                }
+                                const nextIdx = (prev.activeAudioIndex ?? 0) + 1;
+                                if (nextIdx >= prev.voiceAudioTracks.length) {
+                                  return { ...prev, playingAllAudio: false, activeAudioIndex: 0, voiceAudioUrl: prev.voiceAudioTracks[0] };
+                                }
+                                return {
+                                  ...prev,
+                                  activeAudioIndex: nextIdx,
+                                  voiceAudioUrl: prev.voiceAudioTracks[nextIdx],
+                                };
+                              });
+                            }}
+                            style={{ width: "100%", height: 36 }}
+                          />
+                        </div>
+                      )}
+
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        disabled={draftPreview.voiceLoading}
+                        onClick={() =>
+                          setDraftPreview((prev) =>
+                            prev ? { ...prev, voiceApproved: !prev.voiceApproved } : prev,
+                          )
+                        }
+                        style={{
+                          padding: "7px 14px",
+                          borderRadius: 999,
+                          border: "none",
+                          background: draftPreview.voiceApproved ? "#065f46" : "#10b981",
+                          color: draftPreview.voiceApproved ? "#34d399" : "#09090b",
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {draftPreview.voiceApproved ? "✓ Voix validée" : "✓ Valider la voix"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={draftPreview.voiceLoading || !draftPreview.sceneGraph}
+                        onClick={async () => {
+                          if (!draftPreview.sceneGraph || !workspaceId || !userId) return;
+                          setDraftPreview((prev) =>
+                            prev ? { ...prev, voiceLoading: true, voiceApproved: false } : prev,
+                          );
+                          const updatedGraph: SceneGraph = {
+                            ...draftPreview.sceneGraph,
+                            segments: applyEditedScriptToSegments(
+                              draftPreview.sceneGraph.segments,
+                              draftPreview.editedScript ?? "",
+                            ),
+                          };
+                          const vRes = await fetch(
+                            `/api/projects/${encodeURIComponent(draftPreview.projectId)}/voice-preview`,
+                            {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                workspaceId,
+                                userId,
+                                sceneGraph: updatedGraph,
+                              }),
+                            },
+                          );
+                          const vData = (await vRes.json()) as {
+                            audioTracks?: Array<{ audioUrl: string }>;
+                            sceneGraph?: SceneGraph;
+                          };
+                          const nextPlayable = (vData.audioTracks ?? [])
+                            .map((t) => t.audioUrl)
+                            .filter((u): u is string => Boolean(u && !u.includes("sceneflow.local")));
+                          const nextAudio = nextPlayable[0] ?? vData.audioTracks?.[0]?.audioUrl ?? null;
+                          setDraftPreview((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  sceneGraph: vData.sceneGraph ?? updatedGraph,
+                                  voiceAudioUrl: nextAudio,
+                                  voiceAudioTracks: nextPlayable,
+                                  activeAudioIndex: 0,
+                                  playingAllAudio: false,
+                                  voiceLoading: false,
+                                }
+                              : prev,
+                          );
+                        }}
+                        style={{
+                          padding: "7px 14px",
+                          borderRadius: 999,
+                          border: "1px solid #3f3f46",
+                          background: "transparent",
+                          color: "#e4e4e7",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {draftPreview.voiceLoading ? "Synthèse..." : "↻ Refaire la voix"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Video Templates (independent approval) */}
+                  <div
+                    style={{
+                      padding: 16,
+                      borderRadius: 12,
+                      background: "#18181d",
+                      border: draftPreview.videoApproved
+                        ? "1.5px solid #10b981"
+                        : "1px solid #27272a",
+                      display: "grid",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong style={{ fontSize: 13 }}>2. Assemblage Vidéo (Templates)</strong>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: draftPreview.videoApproved ? "#34d399" : "#a1a1aa",
+                        }}
+                      >
+                        {draftPreview.videoApproved ? "✓ Vidéo validée" : "À vérifier & valider"}
+                      </span>
+                    </div>
+
+                    {draftPreview.renderUrl &&
+                      !draftPreview.renderUrl.includes("sceneflow.local") && (
+                        <video
+                          src={draftPreview.renderUrl}
+                          controls
+                          playsInline
+                          style={{ width: "100%", maxHeight: 340, borderRadius: 10, background: "#000" }}
+                        />
+                      )}
+
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftPreview((prev) =>
+                            prev ? { ...prev, videoApproved: !prev.videoApproved } : prev,
+                          )
+                        }
+                        style={{
+                          padding: "7px 14px",
+                          borderRadius: 999,
+                          border: "none",
+                          background: draftPreview.videoApproved ? "#065f46" : "#10b981",
+                          color: draftPreview.videoApproved ? "#34d399" : "#09090b",
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {draftPreview.videoApproved ? "✓ Vidéo validée" : "✓ Valider la vidéo"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!workspaceId || !userId || !draftPreview.sceneGraph) return;
+                          setDraftPreview((prev) =>
+                            prev ? { ...prev, rendering: true, videoApproved: false } : prev,
+                          );
+                          const urls = selectedTemplates
+                            .map((t) => t.videoUrl)
+                            .filter((u): u is string => Boolean(u));
+                          if (urls.length > 0) {
+                            const totalMs =
+                              draftPreview.sceneGraph.segments[
+                                draftPreview.sceneGraph.segments.length - 1
+                              ]?.endMs ?? 15_000;
+                            const sliceMs = Math.max(2000, Math.floor(totalMs / urls.length));
+                            const nextGraph: SceneGraph = {
+                              ...draftPreview.sceneGraph,
+                              brollTracks: urls.map((url, idx) => ({
+                                id: `tpl-clip-${idx + 1}`,
+                                url,
+                                title: `Template ${idx + 1}`,
+                                source: "pexels" as const,
+                                mediaType: "video" as const,
+                                startMs: idx * sliceMs,
+                                endMs:
+                                  idx === urls.length - 1
+                                    ? Math.max((idx + 1) * sliceMs, totalMs)
+                                    : (idx + 1) * sliceMs,
+                                fit: "contain" as const,
+                                audioMode: "mute" as const,
+                                showAvatarMedallion: true,
+                                startOffsetSec: 0,
+                              })),
+                            };
+                            await fetch(
+                              `/api/projects/${encodeURIComponent(draftPreview.projectId)}`,
+                              {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ workspaceId, userId, sceneGraph: nextGraph }),
+                              },
+                            ).catch(() => {});
+                          }
+                          const rRes = await fetch(
+                            `/api/projects/${encodeURIComponent(draftPreview.projectId)}/render`,
+                            {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ workspaceId, userId }),
+                            },
+                          );
+                          const rData = (await rRes.json()) as { renderUrl?: string };
+                          setDraftPreview((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  renderUrl: rData.renderUrl ?? prev.renderUrl,
+                                  rendering: false,
+                                }
+                              : prev,
+                          );
+                        }}
+                        style={{
+                          padding: "7px 14px",
+                          borderRadius: 999,
+                          border: "1px solid #3f3f46",
+                          background: "transparent",
+                          color: "#e4e4e7",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        ↻ Refaire la vidéo (garder la voix)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {!draftPreview.rendering && (
                 <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
                   <button
                     type="button"
+                    disabled={
+                      !canProceedToAvatar({
+                        voiceApproved: Boolean(draftPreview.voiceApproved),
+                        videoApproved: Boolean(draftPreview.videoApproved),
+                      })
+                    }
                     onClick={async () => {
                       if (workspaceId && userId) {
                         await fetch(
                           `/api/projects/${encodeURIComponent(draftPreview.projectId)}/approve`,
                           {
-                            method: "POST",
+                            method: "PATCH",
                             headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ workspaceId, userId }),
                           },
@@ -745,14 +1133,29 @@ function PromptHubContent() {
                       padding: "9px 20px",
                       borderRadius: 999,
                       border: "none",
-                      background: "#10b981",
-                      color: "#09090b",
+                      background: canProceedToAvatar({
+                        voiceApproved: Boolean(draftPreview.voiceApproved),
+                        videoApproved: Boolean(draftPreview.videoApproved),
+                      })
+                        ? "#10b981"
+                        : "#27272a",
+                      color: canProceedToAvatar({
+                        voiceApproved: Boolean(draftPreview.voiceApproved),
+                        videoApproved: Boolean(draftPreview.videoApproved),
+                      })
+                        ? "#09090b"
+                        : "#71717a",
                       fontSize: 13,
                       fontWeight: 700,
-                      cursor: "pointer",
+                      cursor: canProceedToAvatar({
+                        voiceApproved: Boolean(draftPreview.voiceApproved),
+                        videoApproved: Boolean(draftPreview.videoApproved),
+                      })
+                        ? "pointer"
+                        : "not-allowed",
                     }}
                   >
-                    ✓ Valider &amp; Passer à l&apos;Avatar →
+                    ✓ Passer à l&apos;Avatar →
                   </button>
 
                   <button

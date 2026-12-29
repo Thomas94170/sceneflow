@@ -2,7 +2,7 @@
 
 **Module:** Base Video Step (`/dashboard`) & Modal FFmpeg Render (`services/gpu-inference/modal_app.py`)
 **Blocked by:** 23, 24
-**Status:** planned (awaiting user approval before implementation)
+**Status:** done
 
 ---
 

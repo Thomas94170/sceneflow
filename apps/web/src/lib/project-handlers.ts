@@ -378,7 +378,7 @@ export async function handleCreateProject(req: Request, deps: ProjectDeps = {}) 
               idx === validTemplateUrls.length - 1
                 ? Math.max((idx + 1) * sliceMs, totalDurationMs)
                 : (idx + 1) * sliceMs,
-            fit: "cover" as const,
+            fit: "contain" as const,
             audioMode: "mute" as const,
             showAvatarMedallion: true,
             startOffsetSec: 0,

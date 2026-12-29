@@ -260,36 +260,63 @@ def fastapi_app():
                         f.write(resp.content)
                     seg_paths.append(seg_path)
 
-            list_path = os.path.join(tmp, "concat.txt")
-            with open(list_path, "w") as f:
-                for p in seg_paths:
-                    f.write(f"file '{p}'\n")
-
             final_mp4 = os.path.join(tmp, "final.mp4")
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-f",
-                    "concat",
-                    "-safe",
-                    "0",
-                    "-i",
-                    list_path,
-                    "-c:v",
-                    "libx264",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    final_mp4,
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            if len(seg_paths) == 1:
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-i",
+                        seg_paths[0],
+                        "-vf",
+                        "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#0c0c10,fps=30,setsar=1,format=yuv420p",
+                        "-c:v",
+                        "libx264",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        "192k",
+                        final_mp4,
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                cmd = ["ffmpeg", "-y"]
+                for p in seg_paths:
+                    cmd.extend(["-i", p])
+                norm_filters = []
+                concat_inputs = []
+                for idx in range(len(seg_paths)):
+                    norm_filters.append(
+                        f"[{idx}:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+                        f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#0c0c10,fps=30,setsar=1,format=yuv420p[n{idx}]"
+                    )
+                    concat_inputs.append(f"[n{idx}]")
+                filter_complex = ";".join(norm_filters) + f";{''.join(concat_inputs)}concat=n={len(seg_paths)}:v=1:a=0[vout]"
+                cmd.extend(
+                    [
+                        "-filter_complex",
+                        filter_complex,
+                        "-map",
+                        "[vout]",
+                        "-c:v",
+                        "libx264",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-an",
+                        final_mp4,
+                    ]
+                )
+                subprocess.run(
+                    cmd,
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
 
             with open(final_mp4, "rb") as f:
                 video_url = _upload_to_r2(
@@ -306,9 +333,9 @@ def fastapi_app():
 
         def _esc_drawtext(txt: str) -> str:
             return (
-                txt.replace("\\", "\\\\")
+                txt.replace("\\", "")
                 .replace(":", "\\:")
-                .replace("'", "\\'")
+                .replace("'", "\u2019")
                 .replace("%", "\\%")
             )
 
@@ -357,7 +384,7 @@ def fastapi_app():
                     e_sec = max(s_sec + 0.5, float(clip.get("endMs", 5000)) / 1000.0)
                     cmd.extend(["-loop", "1", "-t", f"{e_sec - s_sec:.2f}", "-i", c_path])
                 else:
-                    cmd.extend(["-i", c_path])
+                    cmd.extend(["-stream_loop", "-1", "-i", c_path])
 
             filter_parts = ["[0:v]scale=1080:1920,setsar=1[v0]"]
             last_v = "v0"
@@ -373,9 +400,15 @@ def fastapi_app():
                         f"setpts=PTS-STARTPTS+{s_sec}/TB,setsar=1[b{i}]"
                     )
                 else:
+                    fit_mode = str(clip.get("fit", "contain"))
+                    scale_filter = (
+                        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1"
+                        if fit_mode == "cover"
+                        else "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#0c0c10,setsar=1"
+                    )
                     filter_parts.append(
                         f"[{in_idx}:v]trim=start={offset_sec}:duration={e_sec - s_sec},setpts=PTS-STARTPTS+{s_sec}/TB,"
-                        f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[b{i}]"
+                        f"{scale_filter}[b{i}]"
                     )
                 filter_parts.append(
                     f"[{last_v}][b{i}]overlay=0:0:enable='between(t,{s_sec:.2f},{e_sec:.2f})'[vb{i}]"
@@ -447,7 +480,13 @@ def fastapi_app():
                     out_mp4,
                 ]
             )
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                subprocess.run(cmd, check=True, capture_output=True, text=True)
+            except subprocess.CalledProcessError as exc:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"ffmpeg compose failed: {(exc.stderr or '')[-400:]}",
+                ) from exc
 
             with open(out_mp4, "rb") as f:
                 video_url = _upload_to_r2(

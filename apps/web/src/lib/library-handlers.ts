@@ -9,6 +9,7 @@ import {
   type DrizzleDb,
 } from "@sceneflow/db";
 import {
+  concatModalVideos,
   createDefaultProviderRouter,
   maxVideoTwinsForPlan,
   type ProviderRouter,
@@ -214,10 +215,29 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
     const voiceProvider = router.getVoiceProvider(tier);
     const retryOpts = { maxAttempts: 3, backoffMs: deps.retryBackoffMs ?? 0 };
 
+    let effectiveTwinVideoUrl = body.referenceVideoUrl;
+    if (
+      avatarType === "video_twin" &&
+      effectiveTwinVideoUrl &&
+      effectiveTwinVideoUrl.split("?")[0].toLowerCase().endsWith(".webm") &&
+      !effectiveTwinVideoUrl.includes("sceneflow.local")
+    ) {
+      try {
+        const normalized = await concatModalVideos([effectiveTwinVideoUrl], {
+          backoffMs: deps.retryBackoffMs ?? 0,
+        });
+        if (normalized?.videoUrl) {
+          effectiveTwinVideoUrl = normalized.videoUrl;
+        }
+      } catch {
+        // Keep original URL if Modal normalization is unavailable.
+      }
+    }
+
     const sheet =
       avatarType === "video_twin"
         ? {
-            baseImageUrl: body.realPhotoUrl || body.referenceVideoUrl!,
+            baseImageUrl: body.realPhotoUrl || effectiveTwinVideoUrl!,
             pulidEmbeddingRef: "video_twin_calibrated",
           }
         : body.realPhotoUrl
@@ -226,7 +246,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
 
     const effectiveVoiceRefUrl =
       avatarType === "video_twin"
-        ? body.extractedVoiceRefUrl ?? body.referenceVideoUrl
+        ? body.extractedVoiceRefUrl ?? effectiveTwinVideoUrl
         : body.realVoiceRefUrl;
 
     let voicePreview;
@@ -253,10 +273,10 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       name: body.name,
       avatarType,
       baseImageUrl: sheet.baseImageUrl,
-      referenceVideoUrl: avatarType === "video_twin" ? body.referenceVideoUrl! : null,
+      referenceVideoUrl: avatarType === "video_twin" ? effectiveTwinVideoUrl! : null,
       extractedVoiceRefUrl:
         avatarType === "video_twin"
-          ? body.extractedVoiceRefUrl ?? body.referenceVideoUrl!
+          ? body.extractedVoiceRefUrl ?? effectiveTwinVideoUrl!
           : null,
       consentTranscript: avatarType === "video_twin" ? body.consentTranscript ?? null : null,
       pulidEmbeddingRef: sheet.pulidEmbeddingRef,

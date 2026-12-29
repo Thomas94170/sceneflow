@@ -99,6 +99,7 @@ export async function searchWorkspaces(
       id: schema.workspaces.id,
       name: schema.workspaces.name,
       playbookType: schema.workspaces.playbookType,
+      planTier: schema.workspaces.planTier,
       userId: schema.workspaceMembers.userId,
     })
     .from(schema.workspaces)
