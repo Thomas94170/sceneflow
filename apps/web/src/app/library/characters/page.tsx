@@ -8,6 +8,7 @@ import { FunnelStepper } from "@/components/FunnelStepper";
 import { MediaDropzone } from "@/components/MediaDropzone";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 import { readFunnelProgress, saveFunnelProgress, type FunnelProgress } from "@/lib/funnel-state";
+import { canUseAvatarInEditor, type VoiceToneDirective } from "@/lib/avatar-approval";
 
 interface CharacterItem {
   id: string;
@@ -66,6 +67,14 @@ export default function LibraryCharactersPage() {
   const [calibrationDurationSec, setCalibrationDurationSec] = useState<number | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
   const [uploadingCalibration, setUploadingCalibration] = useState(false);
+  const [previewScript, setPreviewScript] = useState("");
+  const [voiceTone, setVoiceTone] = useState<VoiceToneDirective>("natural");
+  const [bgColor, setBgColor] = useState("");
+  const [frameSec, setFrameSec] = useState(1);
+  const [brandPrimaryColor, setBrandPrimaryColor] = useState("#6366f1");
+  const [cardApprovals, setCardApprovals] = useState<
+    Record<string, { voiceApproved: boolean; avatarApproved: boolean }>
+  >({});
 
   // Webcam MediaRecorder state
   const [recording, setRecording] = useState(false);
@@ -105,6 +114,13 @@ export default function LibraryCharactersPage() {
       .catch(() => {
         setCharacters([]);
       });
+
+    fetch(`/api/workspaces/brand?${params.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { brandKit?: { primaryColor?: string } } | null) => {
+        if (d?.brandKit?.primaryColor) setBrandPrimaryColor(d.brandKit.primaryColor);
+      })
+      .catch(() => {});
   }, [selected]);
 
   useEffect(() => {
@@ -319,6 +335,10 @@ export default function LibraryCharactersPage() {
               calibrationDurationSec: calibrationDurationSec ?? undefined,
               consentType: "video_declaration",
               consentStatus: "verified",
+              previewScript: previewScript.trim() || undefined,
+              voiceTone,
+              bgColor: bgColor || undefined,
+              frameSec,
             }
           : mode === "real"
             ? {
@@ -353,12 +373,20 @@ export default function LibraryCharactersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { character?: CharacterItem; error?: string };
+      const data = (await res.json()) as {
+        character?: CharacterItem;
+        avatarWarning?: string;
+        error?: string;
+      };
       if (!res.ok || !data.character) {
         setStatus({ type: "error", text: data.error ?? "Failed to create character" });
         return;
       }
       setCharacters((prev) => [data.character!, ...prev]);
+      setCardApprovals((prev) => ({
+        ...prev,
+        [data.character!.id]: { voiceApproved: false, avatarApproved: false },
+      }));
       if (selected) {
         const next = saveFunnelProgress(selected.workspaceId, {
           avatarCharacterId: data.character.id,
@@ -366,10 +394,6 @@ export default function LibraryCharactersPage() {
           avatarValidated: true,
         });
         setFunnelProgress(next);
-        if (next.baseVideoApproved && next.baseVideoProjectId) {
-          router.push(`/projects/${encodeURIComponent(next.baseVideoProjectId)}/edit`);
-          return;
-        }
       }
       setName("");
       setPrompt("");
@@ -380,10 +404,11 @@ export default function LibraryCharactersPage() {
       setRealVoiceRefUrl("");
       setConsentAudit(null);
       setStatus({
-        type: "ok",
-        text:
-          mode === "video_twin"
-            ? "Animated Video Twin créé (vidéo bouclée + voix clonée)."
+        type: data.avatarWarning ? "error" : "ok",
+        text: data.avatarWarning
+          ? `Voix clonée créée, mais ${data.avatarWarning}`
+          : mode === "video_twin"
+            ? "Animated Video Twin créé (avatar généré + voix clonée)."
             : mode === "real"
               ? "Verified Photo + Voice Avatar saved."
               : "Character Pack generated (Flux+PuLID + Voice).",
@@ -709,6 +734,73 @@ export default function LibraryCharactersPage() {
                 Je confirme avoir prononcé la phrase de consentement dans ma vidéo et j&apos;autorise SceneFlow à animer ce jumeau vidéo et cloner ma voix.
               </span>
             </label>
+
+            <div style={{ display: "grid", gap: 8, paddingTop: 8, borderTop: "1px solid #27272a" }}>
+              <input
+                value={previewScript}
+                onChange={(e) => setPreviewScript(e.target.value)}
+                placeholder="Phrase de test pour l'avatar & la voix (optionnel)"
+                style={{
+                  padding: 9,
+                  borderRadius: 8,
+                  border: "1px solid #3f3f46",
+                  background: "#09090b",
+                  color: "#fafafa",
+                  fontSize: 12,
+                }}
+              />
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                <select
+                  value={voiceTone}
+                  onChange={(e) => setVoiceTone(e.target.value as VoiceToneDirective)}
+                  style={{
+                    padding: 8,
+                    borderRadius: 8,
+                    border: "1px solid #3f3f46",
+                    background: "#09090b",
+                    color: "#fafafa",
+                    fontSize: 12,
+                  }}
+                >
+                  <option value="natural">Voix : Naturelle</option>
+                  <option value="calm">Voix : Posée</option>
+                  <option value="energetic">Voix : Énergique</option>
+                </select>
+                <select
+                  value={bgColor}
+                  onChange={(e) => setBgColor(e.target.value)}
+                  style={{
+                    padding: 8,
+                    borderRadius: 8,
+                    border: "1px solid #3f3f46",
+                    background: "#09090b",
+                    color: "#fafafa",
+                    fontSize: 12,
+                  }}
+                >
+                  <option value="">Fond : Original</option>
+                  <option value="#ffffff">Fond : Blanc studio</option>
+                  <option value="#0c0c10">Fond : Sombre studio</option>
+                  <option value={brandPrimaryColor}>Fond : Brand Kit ({brandPrimaryColor})</option>
+                </select>
+                <select
+                  value={String(frameSec)}
+                  onChange={(e) => setFrameSec(Number(e.target.value))}
+                  style={{
+                    padding: 8,
+                    borderRadius: 8,
+                    border: "1px solid #3f3f46",
+                    background: "#09090b",
+                    color: "#fafafa",
+                    fontSize: 12,
+                  }}
+                >
+                  <option value="1">Capture buste : 1s</option>
+                  <option value="3">Capture buste : 3s</option>
+                  <option value="5">Capture buste : 5s</option>
+                </select>
+              </div>
+            </div>
           </>
         ) : mode === "synthetic" ? (
           <>
@@ -943,9 +1035,63 @@ export default function LibraryCharactersPage() {
                     </div>
                   )}
 
+                {c.avatarType === "video_twin" && (
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCardApprovals((prev) => {
+                          const cur = prev[c.id] ?? { voiceApproved: false, avatarApproved: false };
+                          return { ...prev, [c.id]: { ...cur, voiceApproved: !cur.voiceApproved } };
+                        })
+                      }
+                      style={{
+                        flex: 1,
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        border: "1px solid #27272a",
+                        background: cardApprovals[c.id]?.voiceApproved ? "#064e3b" : "#18181b",
+                        color: cardApprovals[c.id]?.voiceApproved ? "#34d399" : "#d4d4d8",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {cardApprovals[c.id]?.voiceApproved ? "✓ Voix OK" : "Valider voix"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCardApprovals((prev) => {
+                          const cur = prev[c.id] ?? { voiceApproved: false, avatarApproved: false };
+                          return { ...prev, [c.id]: { ...cur, avatarApproved: !cur.avatarApproved } };
+                        })
+                      }
+                      style={{
+                        flex: 1,
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        border: "1px solid #27272a",
+                        background: cardApprovals[c.id]?.avatarApproved ? "#064e3b" : "#18181b",
+                        color: cardApprovals[c.id]?.avatarApproved ? "#34d399" : "#d4d4d8",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {cardApprovals[c.id]?.avatarApproved ? "✓ Avatar OK" : "Valider avatar"}
+                    </button>
+                  </div>
+                )}
+
                 <div style={{ display: "flex", gap: 8 }}>
                   <button
                     type="button"
+                    disabled={
+                      c.avatarType === "video_twin" &&
+                      Boolean(cardApprovals[c.id]) &&
+                      !canUseAvatarInEditor(cardApprovals[c.id])
+                    }
                     onClick={() => {
                       if (!selected) return;
                       const next = saveFunnelProgress(selected.workspaceId, {

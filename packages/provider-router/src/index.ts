@@ -4,6 +4,11 @@ export interface VoiceSynthesisInput {
   text: string;
   language: string;
   voiceRefUrl?: string;
+  voiceSettings?: {
+    stability: number;
+    similarity_boost: number;
+    style?: number;
+  };
 }
 
 export interface VoiceProvider {
