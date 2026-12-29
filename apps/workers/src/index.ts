@@ -226,9 +226,17 @@ export async function runSegmentedRenderJob(
     .map((s) => s.brollMediaUrl)
     .find((u): u is string => Boolean(u && !isImageMediaUrl(u) && !u.includes("sceneflow.local")));
 
+  const brollTracks = input.sceneGraph.brollTracks ?? [];
+  const playableBrollTrackUrls = brollTracks
+    .map((c) => c.url)
+    .filter((u): u is string => Boolean(u && !isImageMediaUrl(u) && !u.includes("sceneflow.local")));
+
   let concatenatedUrl: string | undefined;
   if (!input.uploadToR2 && realSegmentVideos.length >= 2) {
     const merged = await concatModalVideos(realSegmentVideos, { backoffMs: retryOpts.backoffMs });
+    concatenatedUrl = merged?.videoUrl;
+  } else if (!input.uploadToR2 && playableBrollTrackUrls.length >= 2) {
+    const merged = await concatModalVideos(playableBrollTrackUrls, { backoffMs: retryOpts.backoffMs });
     concatenatedUrl = merged?.videoUrl;
   }
 
@@ -238,8 +246,6 @@ export async function runSegmentedRenderJob(
       realSegmentVideos[0] ??
       fallbackPlayableBroll ??
       `https://r2.sceneflow.local/${r2Key}`;
-
-  const brollTracks = input.sceneGraph.brollTracks ?? [];
   const enabledCitations = updatedSegments.flatMap((s) =>
     (s.citations ?? []).filter((c) => c.enabled),
   );

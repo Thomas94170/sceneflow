@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { VideoUploadInput } from "@/components/VideoUploadInput";
 import type {
   AvatarDisplayMode,
   BrollTrackClip,
@@ -31,12 +32,19 @@ interface ClaimItem {
 }
 
 interface MediaBinPanelProps {
+  workspaceId?: string;
+  userId?: string;
   brollTracks: BrollTrackClip[];
   segments: SceneSegment[];
   captionSize: CaptionSize;
   claims: ClaimItem[];
   factChecking: boolean;
   onAddBrollClip: (clip: Omit<BrollTrackClip, "id">) => void;
+  onInsertImageAtPlayhead?: (input: {
+    url: string;
+    title: string;
+    source: "upload" | "pexels" | "pixabay" | "unsplash";
+  }) => void;
   onRemoveBrollClip: (id: string) => void;
   onChangeCaptionSize: (size: CaptionSize) => void;
   onAddAvatarAppearance: () => void;
@@ -58,12 +66,15 @@ const LANGUAGES: Array<{ code: LanguageCode; label: string }> = [
 ];
 
 export function MediaBinPanel({
+  workspaceId,
+  userId,
   brollTracks,
   segments,
   captionSize,
   claims,
   factChecking,
   onAddBrollClip,
+  onInsertImageAtPlayhead,
   onRemoveBrollClip,
   onChangeCaptionSize,
   onAddAvatarAppearance,
@@ -206,6 +217,28 @@ export function MediaBinPanel({
               </button>
             </form>
 
+            {workspaceId && userId && (
+              <VideoUploadInput
+                workspaceId={workspaceId}
+                userId={userId}
+                label="+ Uploader ma vidéo"
+                onUploaded={(publicUrl) =>
+                  onAddBrollClip({
+                    url: publicUrl,
+                    title: "Vidéo uploadée",
+                    source: "upload",
+                    mediaType: "video",
+                    startMs: 0,
+                    endMs: 5000,
+                    fit: "cover",
+                    audioMode: "mute",
+                    showAvatarMedallion: true,
+                    startOffsetSec: 0,
+                  })
+                }
+              />
+            )}
+
             {stockResults.length > 0 && (
               <div style={{ display: "grid", gap: 6 }}>
                 <span style={{ fontSize: 11, color: "#a1a1aa" }}>Résultats stock :</span>
@@ -229,20 +262,28 @@ export function MediaBinPanel({
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        onAddBrollClip({
-                          url: item.url,
-                          title: item.title,
-                          source: item.source,
-                          mediaType: item.source === "unsplash" ? "image" : "video",
-                          startMs: 0,
-                          endMs: Math.max(3000, item.durationSec * 1000),
-                          fit: "cover",
-                          audioMode: "mute",
-                          showAvatarMedallion: true,
-                          startOffsetSec: 0,
-                        })
-                      }
+                      onClick={() => {
+                        if (item.source === "unsplash" && onInsertImageAtPlayhead) {
+                          onInsertImageAtPlayhead({
+                            url: item.url,
+                            title: item.title,
+                            source: item.source,
+                          });
+                        } else {
+                          onAddBrollClip({
+                            url: item.url,
+                            title: item.title,
+                            source: item.source,
+                            mediaType: item.source === "unsplash" ? "image" : "video",
+                            startMs: 0,
+                            endMs: Math.max(3000, item.durationSec * 1000),
+                            fit: "cover",
+                            audioMode: "mute",
+                            showAvatarMedallion: true,
+                            startOffsetSec: 0,
+                          });
+                        }
+                      }}
                       style={{
                         padding: "4px 8px",
                         borderRadius: 6,
@@ -254,7 +295,7 @@ export function MediaBinPanel({
                         cursor: "pointer",
                       }}
                     >
-                      + Ajouter
+                      {item.source === "unsplash" ? "+ Image ici" : "+ Ajouter"}
                     </button>
                   </div>
                 ))}

@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 export interface StorageCleaner {
   deleteObject(url: string): Promise<void>;
@@ -68,6 +68,47 @@ export function isR2Configured(): boolean {
       process.env.R2_ACCESS_KEY_ID &&
       process.env.R2_SECRET_ACCESS_KEY,
   );
+}
+
+export async function uploadDataUrlToR2(
+  dataUrl: string,
+  key: string,
+): Promise<string> {
+  if (!dataUrl.startsWith("data:") || !isR2Configured()) return dataUrl;
+  const match = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
+  if (!match) return dataUrl;
+  const contentType = match[1];
+  const buffer = Buffer.from(match[2], "base64");
+
+  const accountId = process.env.R2_ACCOUNT_ID!;
+  const accessKeyId = process.env.R2_ACCESS_KEY_ID!;
+  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY!;
+  const bucketName = process.env.R2_BUCKET_NAME ?? "sceneflow-media";
+
+  const s3 = new S3Client({
+    region: "auto",
+    endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+    credentials: { accessKeyId, secretAccessKey },
+  });
+
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucketName,
+      Key: key,
+      Body: buffer,
+      ContentType: contentType,
+    }),
+  );
+
+  return createR2PresignedUrl({
+    method: "GET",
+    key,
+    expiresInSec: 3600,
+    accountId,
+    accessKeyId,
+    secretAccessKey,
+    bucketName,
+  });
 }
 
 function hmacSha256(key: Buffer | string, data: string): Buffer {

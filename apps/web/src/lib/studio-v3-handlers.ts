@@ -3,6 +3,7 @@ import {
   getProjectById,
   getWorkspaceById,
   isWorkspaceMember,
+  listCharactersByWorkspace,
   updateProjectSceneGraph,
   type DrizzleDb,
 } from "@sceneflow/db";
@@ -69,8 +70,22 @@ export async function handleVoicePreview(req: Request, projectId: string, deps: 
       planTier: workspace?.planTier ?? "starter",
     });
 
+    const workspaceCharacters = await listCharactersByWorkspace(db, body.workspaceId);
+    const activeChar = workspaceCharacters.find((c) => c.id === parsed.data.characterId);
+    const charVoiceConfig = (activeChar?.voiceProviderConfig ?? {}) as {
+      providerId?: string;
+      clonedVoice?: boolean;
+    };
+    const hasClonedVoice = Boolean(
+      charVoiceConfig.clonedVoice &&
+        charVoiceConfig.providerId &&
+        process.env.ELEVENLABS_API_KEY,
+    );
+
     const router = deps.router ?? createDefaultProviderRouter();
-    const voiceProvider = router.getVoiceProvider(policy.voiceTier);
+    const voiceProvider = router.getVoiceProvider(
+      hasClonedVoice ? "premium" : policy.voiceTier,
+    );
     const retryOpts = { maxAttempts: 3, backoffMs: deps.backoffMs ?? 0 };
 
     const audioTracks: Array<{ segmentId: string; role: "intro" | "body"; audioUrl: string; durationMs: number }> = [];
@@ -84,7 +99,8 @@ export async function handleVoicePreview(req: Request, projectId: string, deps: 
         () =>
           voiceProvider.synthesize({
             text: seg.scriptText,
-            language: parsed.data.language,
+            language: seg.language ?? parsed.data.language,
+            voiceRefUrl: hasClonedVoice ? charVoiceConfig.providerId : undefined,
           }),
         retryOpts,
       );

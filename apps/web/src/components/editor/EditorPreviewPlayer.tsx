@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef, useState } from "react";
 import type { AspectRatio, BrollTrackClip, CaptionStyle, SceneSegment } from "@sceneflow/timeline-schema";
 
 interface BrandKitStyle {
@@ -9,6 +10,16 @@ interface BrandKitStyle {
   logoUrl?: string;
 }
 
+interface ClaimPreviewItem {
+  id: string;
+  claimText: string;
+  sourceTitle?: string;
+  sourceUrl: string | null;
+  overlayEnabled: boolean;
+  timecodeStartMs: number;
+  timecodeEndMs: number;
+}
+
 interface EditorPreviewPlayerProps {
   aspectRatio: AspectRatio;
   playheadMs: number;
@@ -16,11 +27,13 @@ interface EditorPreviewPlayerProps {
   playing: boolean;
   activeSegment?: SceneSegment;
   activeBroll?: BrollTrackClip;
+  activeClaims?: ClaimPreviewItem[];
   avatarMediaUrl?: string | null;
   captionStyle?: CaptionStyle;
   brandKit?: BrandKitStyle;
   onTogglePlay: () => void;
   onSeek: (ms: number) => void;
+  onChangeCaptionPosition?: (xPct: number, yPct: number) => void;
 }
 
 function formatTimecode(ms: number): string {
@@ -38,12 +51,16 @@ export function EditorPreviewPlayer({
   playing,
   activeSegment,
   activeBroll,
+  activeClaims = [],
   avatarMediaUrl,
   captionStyle,
   brandKit,
   onTogglePlay,
   onSeek,
+  onChangeCaptionPosition,
 }: EditorPreviewPlayerProps) {
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [draggingCaption, setDraggingCaption] = useState(false);
   const isFocusCut = activeSegment?.avatarDisplayMode === "focus_cut";
   const ratioMap: Record<AspectRatio, string> = {
     "9:16": "9 / 16",
@@ -82,6 +99,16 @@ export function EditorPreviewPlayer({
         }}
       >
         <div
+          ref={canvasRef}
+          onMouseMove={(e) => {
+            if (!draggingCaption || !canvasRef.current || !onChangeCaptionPosition) return;
+            const rect = canvasRef.current.getBoundingClientRect();
+            const xPct = Math.min(95, Math.max(5, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
+            const yPct = Math.min(92, Math.max(8, Math.round(((e.clientY - rect.top) / rect.height) * 100)));
+            onChangeCaptionPosition(xPct, yPct);
+          }}
+          onMouseUp={() => setDraggingCaption(false)}
+          onMouseLeave={() => setDraggingCaption(false)}
           style={{
             position: "relative",
             height: "100%",
@@ -191,9 +218,45 @@ export function EditorPreviewPlayer({
             </div>
           )}
 
-          {/* Brand Kit Caption Overlay */}
+          {/* Active Fact-Check Proof Badges */}
+          {activeClaims.length > 0 && (
+            <div
+              style={{
+                position: "absolute",
+                top: 12,
+                right: 12,
+                left: 12,
+                display: "grid",
+                gap: 4,
+                pointerEvents: "none",
+              }}
+            >
+              {activeClaims.slice(0, 2).map((c) => (
+                <div
+                  key={c.id}
+                  style={{
+                    padding: "4px 8px",
+                    borderRadius: 6,
+                    background: "rgba(9, 9, 11, 0.85)",
+                    borderLeft: `3px solid ${brandKit?.accentColor ?? "#10b981"}`,
+                    fontFamily: brandKit?.fontFamily ?? "Noto Sans",
+                    fontSize: 10,
+                    color: "#fafafa",
+                  }}
+                >
+                  <strong>Source :</strong> {c.sourceTitle ?? c.claimText}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Brand Kit Caption Overlay (Draggable) */}
           {activeSegment?.scriptText && (
             <div
+              onMouseDown={() => {
+                if (onChangeCaptionPosition) setDraggingCaption(true);
+              }}
+              title="Glisser pour déplacer les sous-titres"
               style={{
                 position: "absolute",
                 left: `${captionStyle?.xPct ?? 50}%`,
@@ -203,12 +266,14 @@ export function EditorPreviewPlayer({
                 padding: "4px 10px",
                 borderRadius: 6,
                 background: "rgba(9, 9, 11, 0.78)",
+                border: draggingCaption ? "1px dashed #6366f1" : "1px solid transparent",
                 color: "#ffffff",
                 fontFamily: brandKit?.fontFamily ?? "Noto Sans",
                 fontSize: fontSizePx,
                 fontWeight: 700,
                 textAlign: "center",
-                pointerEvents: "none",
+                cursor: onChangeCaptionPosition ? "grab" : "default",
+                userSelect: "none",
               }}
             >
               {activeSegment.scriptText}

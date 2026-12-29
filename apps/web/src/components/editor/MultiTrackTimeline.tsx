@@ -2,13 +2,24 @@
 
 import type { BrollTrackClip, SceneSegment } from "@sceneflow/timeline-schema";
 
+interface ProofClip {
+  id: string;
+  claimText: string;
+  sourceTitle?: string;
+  overlayEnabled: boolean;
+  timecodeStartMs: number;
+  timecodeEndMs: number;
+}
+
 interface MultiTrackTimelineProps {
   playheadMs: number;
   totalDurationMs: number;
   brollTracks: BrollTrackClip[];
   segments: SceneSegment[];
+  claims?: ProofClip[];
   onSeek: (ms: number) => void;
   onAddAvatarAppearance: () => void;
+  onSplitAtPlayhead?: () => void;
 }
 
 export function MultiTrackTimeline({
@@ -16,8 +27,10 @@ export function MultiTrackTimeline({
   totalDurationMs,
   brollTracks,
   segments,
+  claims = [],
   onSeek,
   onAddAvatarAppearance,
+  onSplitAtPlayhead,
 }: MultiTrackTimelineProps) {
   const safeDuration = Math.max(totalDurationMs, 10_000);
   const seconds = Math.ceil(safeDuration / 1000);
@@ -51,6 +64,25 @@ export function MultiTrackTimeline({
           >
             + Apparition Avatar
           </button>
+          {onSplitAtPlayhead && (
+            <button
+              type="button"
+              onClick={onSplitAtPlayhead}
+              style={{
+                padding: "5px 10px",
+                borderRadius: 999,
+                border: "1px solid #27272a",
+                background: "#18181b",
+                color: "#e4e4e7",
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+              title="Couper les clips à la tête de lecture"
+            >
+              ✂️ Couper ici
+            </button>
+          )}
           <span style={{ fontSize: 11, color: "#71717a" }}>
             Cliquez sur la règle pour déplacer la tête de lecture
           </span>
@@ -139,7 +171,7 @@ export function MultiTrackTimeline({
                 cursor: "pointer",
               }}
             >
-              🎞 {clip.title}
+              🎞 {clip.mediaType === "image" ? "🖼 " : ""}{clip.title}
             </div>
           );
         })}
@@ -190,6 +222,56 @@ export function MultiTrackTimeline({
           );
         })}
       </div>
+      {/* Track 3: Fact-Check Proofs (when any) */}
+      {claims.filter((c) => c.overlayEnabled).length > 0 && (
+        <div
+          style={{
+            position: "relative",
+            height: 26,
+            borderRadius: 6,
+            background: "#18181b",
+            border: "1px solid #27272a",
+            overflow: "hidden",
+          }}
+        >
+          {claims
+            .filter((c) => c.overlayEnabled)
+            .map((claim) => {
+              const leftPct = (claim.timecodeStartMs / safeDuration) * 100;
+              const widthPct = Math.max(
+                4,
+                ((claim.timecodeEndMs - claim.timecodeStartMs) / safeDuration) * 100,
+              );
+              return (
+                <div
+                  key={claim.id}
+                  onClick={() => onSeek(claim.timecodeStartMs)}
+                  style={{
+                    position: "absolute",
+                    left: `${leftPct}%`,
+                    width: `${widthPct}%`,
+                    top: 2,
+                    bottom: 2,
+                    borderRadius: 4,
+                    background: "#78350f",
+                    border: "1px solid #f59e0b",
+                    color: "#fef3c7",
+                    fontSize: 10,
+                    fontWeight: 600,
+                    padding: "0 6px",
+                    display: "flex",
+                    alignItems: "center",
+                    overflow: "hidden",
+                    whiteSpace: "nowrap",
+                    cursor: "pointer",
+                  }}
+                >
+                  ✓ {claim.sourceTitle ?? claim.claimText}
+                </div>
+              );
+            })}
+        </div>
+      )}
     </section>
   );
 }
