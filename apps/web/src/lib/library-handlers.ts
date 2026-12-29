@@ -9,12 +9,36 @@ import {
   type DrizzleDb,
 } from "@sceneflow/db";
 import {
+  cloneElevenLabsVoice,
   concatModalVideos,
   createDefaultProviderRouter,
+  extractModalAudio,
   maxVideoTwinsForPlan,
   type ProviderRouter,
   type ProviderTier,
 } from "@sceneflow/provider-router";
+
+export function buildLocalizedVoiceGreeting(name: string, language = "en"): string {
+  const safeName = name.trim() || "Creator";
+  switch (language.toLowerCase()) {
+    case "zh":
+      return `你好，我是${safeName}，这是我的克隆声音。`;
+    case "fr":
+      return `Bonjour, je suis ${safeName}, voici ma voix clonée.`;
+    case "es":
+      return `Hola, soy ${safeName}, esta es mi voz clonada.`;
+    case "ar":
+      return `مرحباً، أنا ${safeName}، هذا هو صوتي المستنسخ.`;
+    case "de":
+      return `Hallo, ich bin ${safeName}, das ist meine geklonte Stimme.`;
+    case "pt":
+      return `Olá, eu sou ${safeName}, esta é a minha voz clonada.`;
+    case "ja":
+      return `こんにちは、${safeName}です。これは私のクローン音声です。`;
+    default:
+      return `Hello, I am ${safeName}, this is my cloned voice.`;
+  }
+}
 import { withBoundedRetry } from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
@@ -244,19 +268,55 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
           ? { baseImageUrl: body.realPhotoUrl, pulidEmbeddingRef: "real_likeness_verified" }
           : await withBoundedRetry(() => imageProvider.generateCharacterSheet({ prompt: body.prompt! }), retryOpts);
 
-    const effectiveVoiceRefUrl =
+    let effectiveVoiceRefUrl =
       avatarType === "video_twin"
         ? body.extractedVoiceRefUrl ?? effectiveTwinVideoUrl
         : body.realVoiceRefUrl;
 
+    let clonedVoiceId: string | undefined;
+    let activeVoiceProvider = voiceProvider;
+    const hasElevenLabs = Boolean(process.env.ELEVENLABS_API_KEY);
+    if (
+      hasElevenLabs &&
+      effectiveVoiceRefUrl &&
+      !effectiveVoiceRefUrl.includes("sceneflow.local") &&
+      (avatarType === "video_twin" || Boolean(body.realVoiceRefUrl))
+    ) {
+      try {
+        if (avatarType === "video_twin" && effectiveTwinVideoUrl) {
+          const extracted = await extractModalAudio(effectiveTwinVideoUrl, {
+            backoffMs: deps.retryBackoffMs ?? 0,
+          });
+          if (extracted?.audioUrl) {
+            effectiveVoiceRefUrl = extracted.audioUrl;
+          }
+        }
+        const cloned = await cloneElevenLabsVoice(
+          {
+            name: body.name,
+            sampleUrl: effectiveVoiceRefUrl,
+            description: `SceneFlow Twin for ${body.name}`,
+          },
+          { backoffMs: deps.retryBackoffMs ?? 0 },
+        );
+        if (cloned?.voiceId) {
+          clonedVoiceId = cloned.voiceId;
+          activeVoiceProvider = router.getVoiceProvider("premium");
+        }
+      } catch {
+        // Fallback cleanly to configured voiceProvider if cloning fails.
+      }
+    }
+
+    const previewGreeting = buildLocalizedVoiceGreeting(body.name, body.language ?? "en");
     let voicePreview;
     try {
       voicePreview = await withBoundedRetry(
         () =>
-          voiceProvider.synthesize({
-            text: `Hello, I am ${body.name}.`,
+          activeVoiceProvider.synthesize({
+            text: previewGreeting,
             language: body.language ?? "en",
-            voiceRefUrl: effectiveVoiceRefUrl,
+            voiceRefUrl: clonedVoiceId ?? effectiveVoiceRefUrl,
           }),
         retryOpts,
       );
@@ -276,7 +336,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       referenceVideoUrl: avatarType === "video_twin" ? effectiveTwinVideoUrl! : null,
       extractedVoiceRefUrl:
         avatarType === "video_twin"
-          ? body.extractedVoiceRefUrl ?? effectiveTwinVideoUrl!
+          ? effectiveVoiceRefUrl ?? effectiveTwinVideoUrl!
           : null,
       consentTranscript: avatarType === "video_twin" ? body.consentTranscript ?? null : null,
       pulidEmbeddingRef: sheet.pulidEmbeddingRef,
@@ -292,11 +352,12 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
           : null,
       consentChallengeId: body.consentChallengeId ?? null,
       voiceProviderConfig: {
-        providerId: voiceProvider.id,
-        tier,
+        providerId: clonedVoiceId ?? activeVoiceProvider.id,
+        tier: clonedVoiceId ? "premium" : tier,
         language: body.language ?? "en",
         previewAudioUrl: voicePreview.audioUrl,
         ...(avatarType === "video_twin" ? { extractedFromVideo: true } : {}),
+        ...(clonedVoiceId ? { clonedVoice: true } : {}),
       },
     });
 

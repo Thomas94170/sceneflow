@@ -127,9 +127,40 @@ def fastapi_app():
     class CharacterSheetRequest(BaseModel):
         prompt: str
 
+    class ExtractAudioRequest(BaseModel):
+        videoUrl: str
+
     @api.get("/health")
     async def health():
         return {"ok": True, "service": "sceneflow-gpu-inference"}
+
+    @api.post("/extract-audio", dependencies=[Depends(verify_bearer)])
+    async def extract_audio(request: Request):
+        req = ExtractAudioRequest.model_validate(await request.json())
+        import httpx
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vid_path = os.path.join(tmp, "input.mp4")
+            mp3_path = os.path.join(tmp, "extracted.mp3")
+            async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
+                resp = await client.get(req.videoUrl)
+                resp.raise_for_status()
+                with open(vid_path, "wb") as f:
+                    f.write(resp.content)
+
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", vid_path, "-vn", "-ar", "44100", "-ac", "1", "-b:a", "192k", mp3_path],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            with open(mp3_path, "rb") as f:
+                audio_url = _upload_to_r2(
+                    f.read(),
+                    f"renders/audio/extracted-{uuid.uuid4()}.mp3",
+                    "audio/mpeg",
+                )
+        return {"audioUrl": audio_url}
 
     @api.post("/tts", dependencies=[Depends(verify_bearer)])
     async def synthesize_tts(request: Request):

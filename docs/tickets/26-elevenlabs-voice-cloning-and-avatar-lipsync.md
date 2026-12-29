@@ -2,7 +2,7 @@
 
 **Module:** Library Characters (`/library/characters`), Voice Cloning & NLE Avatar Rendering
 **Blocked by:** 04b, 23, 25
-**Status:** planned (awaiting user approval before implementation)
+**Status:** done
 
 ---
 

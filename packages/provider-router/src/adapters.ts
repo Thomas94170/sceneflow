@@ -16,6 +16,75 @@ export interface AdapterHttpOptions {
   backoffMs?: number;
 }
 
+export interface ElevenLabsCloneInput {
+  name: string;
+  sampleUrl: string;
+  description?: string;
+}
+
+export async function extractModalAudio(
+  videoUrl: string,
+  opts: AdapterHttpOptions = {},
+): Promise<{ audioUrl: string } | null> {
+  const endpoint = opts.endpointUrl ?? process.env.MODAL_ENDPOINT_URL;
+  const token = opts.apiKey ?? process.env.MODAL_API_TOKEN;
+  if (!endpoint) return null;
+
+  const res = await fetchWithBoundedRetry(
+    `${endpoint.replace(/\/$/, "")}/extract-audio`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ videoUrl }),
+    },
+    { fetchFn: opts.fetchFn, backoffMs: opts.backoffMs },
+  );
+  const data = (await res.json()) as { audioUrl?: string };
+  return data.audioUrl ? { audioUrl: data.audioUrl } : null;
+}
+
+export async function cloneElevenLabsVoice(
+  input: ElevenLabsCloneInput,
+  opts: AdapterHttpOptions = {},
+): Promise<{ voiceId: string } | null> {
+  const apiKey = opts.apiKey ?? process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) return null;
+
+  const fetchImpl = opts.fetchFn ?? fetch;
+  const sampleRes = await fetchImpl(input.sampleUrl);
+  if (!sampleRes.ok) {
+    throw new Error(`Failed to fetch voice sample: HTTP ${sampleRes.status}`);
+  }
+  const sampleBuf = await sampleRes.arrayBuffer();
+  const sampleType = sampleRes.headers.get("content-type") || "audio/mpeg";
+  const ext = sampleType.includes("mp4") ? "mp4" : sampleType.includes("wav") ? "wav" : "mp3";
+
+  const form = new FormData();
+  form.append("name", input.name.slice(0, 80));
+  form.append("remove_background_noise", "true");
+  if (input.description) {
+    form.append("description", input.description);
+  }
+  form.append("files", new Blob([sampleBuf], { type: sampleType }), `sample.${ext}`);
+
+  const res = await fetchWithBoundedRetry(
+    "https://api.elevenlabs.io/v1/voices/add",
+    {
+      method: "POST",
+      headers: {
+        "xi-api-key": apiKey,
+      },
+      body: form,
+    },
+    { fetchFn: opts.fetchFn, backoffMs: opts.backoffMs },
+  );
+  const data = (await res.json().catch(() => ({}))) as { voice_id?: string };
+  return data.voice_id ? { voiceId: data.voice_id } : null;
+}
+
 export class HttpElevenLabsVoiceProvider implements VoiceProvider {
   readonly id = "elevenlabs";
   readonly tier: ProviderTier = "premium";
@@ -32,13 +101,17 @@ export class HttpElevenLabsVoiceProvider implements VoiceProvider {
       };
     }
 
-    const voiceId = input.voiceRefUrl ?? "21m00Tcm4TlvDq8ikWAM";
+    const rawRef = input.voiceRefUrl?.trim();
+    const voiceId =
+      rawRef && !/^https?:\/\//i.test(rawRef) ? rawRef : "21m00Tcm4TlvDq8ikWAM";
+
     const res = await fetchWithBoundedRetry(
       `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Accept: "audio/mpeg",
           "xi-api-key": apiKey,
         },
         body: JSON.stringify({
@@ -48,6 +121,16 @@ export class HttpElevenLabsVoiceProvider implements VoiceProvider {
       },
       { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
     );
+
+    const contentType = res.headers.get("content-type") ?? "";
+    if (contentType.includes("audio/") || contentType.includes("octet-stream")) {
+      const audioBuf = Buffer.from(await res.arrayBuffer());
+      const dataUrl = `data:audio/mpeg;base64,${audioBuf.toString("base64")}`;
+      return {
+        audioUrl: dataUrl,
+        durationMs: Math.max(1500, input.text.length * 65),
+      };
+    }
 
     const data = (await res.json().catch(() => ({}))) as { audioUrl?: string };
     return {
