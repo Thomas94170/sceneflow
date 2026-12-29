@@ -25,6 +25,7 @@ interface CharacterItem {
     language?: string;
     previewAudioUrl?: string;
     extractedFromVideo?: boolean;
+    generatedAvatarUrl?: string;
   };
 }
 
@@ -858,9 +859,10 @@ export default function LibraryCharactersPage() {
               }}
             >
               <div style={{ position: "relative", aspectRatio: "9 / 12", background: "#18181b" }}>
-                {c.avatarType === "video_twin" && c.referenceVideoUrl ? (
+                {c.avatarType === "video_twin" &&
+                (c.voiceProviderConfig?.generatedAvatarUrl || c.referenceVideoUrl) ? (
                   <video
-                    src={c.referenceVideoUrl}
+                    src={c.voiceProviderConfig?.generatedAvatarUrl || c.referenceVideoUrl!}
                     controls
                     autoPlay
                     loop

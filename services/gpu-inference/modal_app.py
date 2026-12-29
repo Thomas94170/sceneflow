@@ -134,6 +134,40 @@ def fastapi_app():
     async def health():
         return {"ok": True, "service": "sceneflow-gpu-inference"}
 
+    @api.post("/extract-frame", dependencies=[Depends(verify_bearer)])
+    async def extract_frame(request: Request):
+        req = ExtractAudioRequest.model_validate(await request.json())
+        import httpx
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vid_path = os.path.join(tmp, "input.mp4")
+            jpg_path = os.path.join(tmp, "frame.jpg")
+            async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
+                resp = await client.get(req.videoUrl)
+                resp.raise_for_status()
+                with open(vid_path, "wb") as f:
+                    f.write(resp.content)
+
+            res = subprocess.run(
+                ["ffmpeg", "-y", "-ss", "1.0", "-i", vid_path, "-vframes", "1", "-q:v", "2", jpg_path],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0 or not os.path.exists(jpg_path):
+                subprocess.run(
+                    ["ffmpeg", "-y", "-i", vid_path, "-vframes", "1", "-q:v", "2", jpg_path],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            with open(jpg_path, "rb") as f:
+                image_url = _upload_to_r2(
+                    f.read(),
+                    f"renders/frames/{uuid.uuid4()}.jpg",
+                    "image/jpeg",
+                )
+        return {"imageUrl": image_url}
+
     @api.post("/extract-audio", dependencies=[Depends(verify_bearer)])
     async def extract_audio(request: Request):
         req = ExtractAudioRequest.model_validate(await request.json())

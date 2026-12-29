@@ -22,6 +22,30 @@ export interface ElevenLabsCloneInput {
   description?: string;
 }
 
+export async function extractModalFrame(
+  videoUrl: string,
+  opts: AdapterHttpOptions = {},
+): Promise<{ imageUrl: string } | null> {
+  const endpoint = opts.endpointUrl ?? process.env.MODAL_ENDPOINT_URL;
+  const token = opts.apiKey ?? process.env.MODAL_API_TOKEN;
+  if (!endpoint) return null;
+
+  const res = await fetchWithBoundedRetry(
+    `${endpoint.replace(/\/$/, "")}/extract-frame`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ videoUrl }),
+    },
+    { fetchFn: opts.fetchFn, backoffMs: opts.backoffMs },
+  );
+  const data = (await res.json()) as { imageUrl?: string };
+  return data.imageUrl ? { imageUrl: data.imageUrl } : null;
+}
+
 export async function extractModalAudio(
   videoUrl: string,
   opts: AdapterHttpOptions = {},
@@ -152,6 +176,39 @@ export class HttpHeyGenAvatarProvider implements AvatarProvider {
       return { videoUrl: `https://r2.sceneflow.local/video/heygen-${Date.now()}.mp4` };
     }
 
+    const fetchImpl = this.opts.fetchFn ?? fetch;
+
+    // 1. Upload portrait image to HeyGen talking_photo
+    let talkingPhotoId = input.characterBaseImageUrl;
+    if (/^https?:\/\//i.test(input.characterBaseImageUrl)) {
+      const imgRes = await fetchWithBoundedRetry(
+        input.characterBaseImageUrl,
+        { method: "GET" },
+        { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
+      );
+      const imgBuf = await imgRes.arrayBuffer();
+      const imgType = imgRes.headers.get("content-type") || "image/jpeg";
+      const uploadRes = await fetchWithBoundedRetry(
+        "https://upload.heygen.com/v1/talking_photo",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": imgType,
+            "X-Api-Key": apiKey,
+          },
+          body: imgBuf,
+        },
+        { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
+      );
+      const uploadData = (await uploadRes.json().catch(() => ({}))) as {
+        data?: { talking_photo_id?: string };
+      };
+      if (uploadData.data?.talking_photo_id) {
+        talkingPhotoId = uploadData.data.talking_photo_id;
+      }
+    }
+
+    // 2. Start HeyGen v2 video generation
     const res = await fetchWithBoundedRetry(
       "https://api.heygen.com/v2/video/generate",
       {
@@ -161,20 +218,64 @@ export class HttpHeyGenAvatarProvider implements AvatarProvider {
           "X-Api-Key": apiKey,
         },
         body: JSON.stringify({
-          character_image_url: input.characterBaseImageUrl,
-          audio_url: input.audioUrl,
-          model: "avatar_iii",
+          video_inputs: [
+            {
+              character: {
+                type: "talking_photo",
+                talking_photo_id: talkingPhotoId,
+              },
+              voice: {
+                type: "audio",
+                audio_url: input.audioUrl,
+              },
+            },
+          ],
+          dimension: { width: 720, height: 1280 },
         }),
       },
       { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
     );
 
-    const data = (await res.json()) as { data?: { video_id?: string; video_url?: string }; videoUrl?: string };
+    const data = (await res.json().catch(() => ({}))) as {
+      data?: { video_id?: string; video_url?: string };
+      videoUrl?: string;
+    };
+    if (data.videoUrl || data.data?.video_url) {
+      return { videoUrl: (data.videoUrl ?? data.data?.video_url)! };
+    }
+
+    const videoId = data.data?.video_id;
+    if (!videoId) {
+      return { videoUrl: `https://r2.sceneflow.local/video/heygen-${Date.now()}.mp4` };
+    }
+
+    // 3. Poll HeyGen status until completed
+    const pollIntervalMs = this.opts.backoffMs === 0 ? 0 : 4000;
+    const maxPolls = 24;
+    for (let attempt = 0; attempt < maxPolls; attempt++) {
+      if (pollIntervalMs > 0) {
+        await new Promise((r) => setTimeout(r, pollIntervalMs));
+      }
+      const statusRes = await fetchImpl(
+        `https://api.heygen.com/v1/video_status.get?video_id=${encodeURIComponent(videoId)}`,
+        {
+          method: "GET",
+          headers: { "X-Api-Key": apiKey },
+        },
+      );
+      const statusData = (await statusRes.json().catch(() => ({}))) as {
+        data?: { status?: string; video_url?: string; error?: string };
+      };
+      if (statusData.data?.status === "completed" && statusData.data.video_url) {
+        return { videoUrl: statusData.data.video_url };
+      }
+      if (statusData.data?.status === "failed") {
+        throw new Error(statusData.data.error ?? "HeyGen video generation failed");
+      }
+    }
+
     return {
-      videoUrl:
-        data.videoUrl ??
-        data.data?.video_url ??
-        `https://r2.sceneflow.local/video/heygen-${data.data?.video_id ?? Date.now()}.mp4`,
+      videoUrl: `https://r2.sceneflow.local/video/heygen-${videoId}.mp4`,
     };
   }
 }

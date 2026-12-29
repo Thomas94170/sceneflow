@@ -61,7 +61,7 @@ describe("Ticket 16 — Plan Policy, Real HTTP Adapters & Bounded Retries", () =
 
     const heygen = new HttpHeyGenAvatarProvider({ apiKey: "test_key", fetchFn: flakyFetch, backoffMs: 0 });
     const out = await heygen.renderTalkingHead({
-      characterBaseImageUrl: "https://r2.local/char.png",
+      characterBaseImageUrl: "tp_char_01",
       audioUrl: "https://r2.local/audio.wav",
     });
     expect(calls).toBe(3);

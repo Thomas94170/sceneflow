@@ -13,6 +13,7 @@ import {
   concatModalVideos,
   createDefaultProviderRouter,
   extractModalAudio,
+  extractModalFrame,
   maxVideoTwinsForPlan,
   type ProviderRouter,
   type ProviderTier,
@@ -42,7 +43,12 @@ export function buildLocalizedVoiceGreeting(name: string, language = "en"): stri
 import { withBoundedRetry } from "@sceneflow/workers";
 import { getRuntimeDb } from "./db-runtime";
 import { checkRateLimit } from "./rate-limit";
-import { getStorageCleaner, refreshR2SignedUrlIfNeeded, type StorageCleaner } from "./storage";
+import {
+  getStorageCleaner,
+  refreshR2SignedUrlIfNeeded,
+  uploadDataUrlToR2,
+  type StorageCleaner,
+} from "./storage";
 import { isValidUuid } from "./validation";
 
 interface LibraryDeps {
@@ -258,10 +264,29 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       }
     }
 
+    let portraitImageUrl = body.realPhotoUrl;
+    if (
+      avatarType === "video_twin" &&
+      !portraitImageUrl &&
+      effectiveTwinVideoUrl &&
+      !effectiveTwinVideoUrl.includes("sceneflow.local")
+    ) {
+      try {
+        const frame = await extractModalFrame(effectiveTwinVideoUrl, {
+          backoffMs: deps.retryBackoffMs ?? 0,
+        });
+        if (frame?.imageUrl) {
+          portraitImageUrl = frame.imageUrl;
+        }
+      } catch {
+        // Keep video URL fallback if frame extraction is unavailable.
+      }
+    }
+
     const sheet =
       avatarType === "video_twin"
         ? {
-            baseImageUrl: body.realPhotoUrl || effectiveTwinVideoUrl!,
+            baseImageUrl: portraitImageUrl || effectiveTwinVideoUrl!,
             pulidEmbeddingRef: "video_twin_calibrated",
           }
         : body.realPhotoUrl
@@ -328,6 +353,41 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       throw voiceErr;
     }
 
+    let publicPreviewAudioUrl = voicePreview.audioUrl;
+    if (publicPreviewAudioUrl.startsWith("data:")) {
+      try {
+        publicPreviewAudioUrl = await uploadDataUrlToR2(
+          publicPreviewAudioUrl,
+          `renders/audio/preview-${Date.now()}.mp3`,
+        );
+      } catch {
+        // Keep data URL fallback if R2 upload fails.
+      }
+    }
+
+    let generatedAvatarUrl: string | undefined;
+    if (
+      avatarType === "video_twin" &&
+      process.env.HEYGEN_API_KEY &&
+      portraitImageUrl &&
+      /^https?:\/\//i.test(publicPreviewAudioUrl) &&
+      !publicPreviewAudioUrl.includes("sceneflow.local")
+    ) {
+      try {
+        const heygen = router.getAvatarProvider("premium");
+        const rendered = await heygen.renderTalkingHead({
+          characterBaseImageUrl: portraitImageUrl,
+          audioUrl: publicPreviewAudioUrl,
+          targetDurationSec: 5,
+        });
+        if (rendered.videoUrl && !rendered.videoUrl.includes("sceneflow.local")) {
+          generatedAvatarUrl = rendered.videoUrl;
+        }
+      } catch {
+        // Non-blocking: calibration video remains available if HeyGen fails.
+      }
+    }
+
     const character = await createCharacter(db, {
       workspaceId: body.workspaceId,
       name: body.name,
@@ -355,9 +415,10 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
         providerId: clonedVoiceId ?? activeVoiceProvider.id,
         tier: clonedVoiceId ? "premium" : tier,
         language: body.language ?? "en",
-        previewAudioUrl: voicePreview.audioUrl,
+        previewAudioUrl: publicPreviewAudioUrl,
         ...(avatarType === "video_twin" ? { extractedFromVideo: true } : {}),
         ...(clonedVoiceId ? { clonedVoice: true } : {}),
+        ...(generatedAvatarUrl ? { generatedAvatarUrl } : {}),
       },
     });
 
