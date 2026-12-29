@@ -49,6 +49,7 @@ import {
   uploadDataUrlToR2,
   type StorageCleaner,
 } from "./storage";
+import { resolveElevenLabsVoiceSettings, type VoiceToneDirective } from "./avatar-approval";
 import { isValidUuid } from "./validation";
 
 interface LibraryDeps {
@@ -125,6 +126,10 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       consentExtractedText?: string;
       consentVerifiedAt?: string;
       consentChallengeId?: string;
+      previewScript?: string;
+      voiceTone?: VoiceToneDirective;
+      bgColor?: string;
+      frameSec?: number;
     };
 
     const avatarType = body.avatarType ?? "synthetic_photo";
@@ -272,9 +277,14 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       !effectiveTwinVideoUrl.includes("sceneflow.local")
     ) {
       try {
-        const frame = await extractModalFrame(effectiveTwinVideoUrl, {
-          backoffMs: deps.retryBackoffMs ?? 0,
-        });
+        const frame = await extractModalFrame(
+          {
+            videoUrl: effectiveTwinVideoUrl,
+            frameSec: typeof body.frameSec === "number" ? body.frameSec : 1.0,
+            bgColor: body.bgColor?.trim() || undefined,
+          },
+          { backoffMs: deps.retryBackoffMs ?? 0 },
+        );
         if (frame?.imageUrl) {
           portraitImageUrl = frame.imageUrl;
         }
@@ -333,7 +343,49 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       }
     }
 
-    const previewGreeting = buildLocalizedVoiceGreeting(body.name, body.language ?? "en");
+    let previewGreeting =
+      body.previewScript?.trim() ||
+      buildLocalizedVoiceGreeting(body.name, body.language ?? "en");
+
+    if (body.previewScript?.trim() && (process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY)) {
+      try {
+        const openaiKey = process.env.OPENAI_API_KEY ?? "";
+        const openrouterKey = process.env.OPENROUTER_API_KEY ?? "";
+        const endpoint = openaiKey
+          ? "https://api.openai.com/v1/chat/completions"
+          : "https://openrouter.ai/api/v1/chat/completions";
+        const apiKey = openaiKey || openrouterKey;
+        const model = openaiKey ? "gpt-4o-mini" : "openai/gpt-4o-mini";
+        const trRes = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.2,
+            messages: [
+              {
+                role: "system",
+                content: `Translate the user's short spoken phrase naturally into language code "${body.language ?? "en"}". Return ONLY the translated text, nothing else.`,
+              },
+              { role: "user", content: previewGreeting },
+            ],
+          }),
+        });
+        if (trRes.ok) {
+          const trData = (await trRes.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const translated = trData.choices?.[0]?.message?.content?.trim();
+          if (translated) previewGreeting = translated;
+        }
+      } catch {
+        // Keep original previewScript if translation fails.
+      }
+    }
+    const voiceSettings = resolveElevenLabsVoiceSettings(body.voiceTone ?? "natural");
     let voicePreview;
     try {
       voicePreview = await withBoundedRetry(
@@ -342,6 +394,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
             text: previewGreeting,
             language: body.language ?? "en",
             voiceRefUrl: clonedVoiceId ?? effectiveVoiceRefUrl,
+            voiceSettings,
           }),
         retryOpts,
       );
@@ -366,6 +419,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
     }
 
     let generatedAvatarUrl: string | undefined;
+    let avatarWarning: string | undefined;
     if (
       avatarType === "video_twin" &&
       process.env.HEYGEN_API_KEY &&
@@ -383,8 +437,11 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
         if (rendered.videoUrl && !rendered.videoUrl.includes("sceneflow.local")) {
           generatedAvatarUrl = rendered.videoUrl;
         }
-      } catch {
-        // Non-blocking: calibration video remains available if HeyGen fails.
+      } catch (err) {
+        avatarWarning =
+          err instanceof Error
+            ? `HeyGen Avatar non généré : ${err.message}`
+            : "HeyGen Avatar non généré (erreur API).";
       }
     }
 
@@ -422,7 +479,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       },
     });
 
-    const payload = { character };
+    const payload = { character, avatarWarning };
     if (idempotencyCacheKey) {
       characterIdempotencyCache.set(idempotencyCacheKey, { status: "done", payload });
     }

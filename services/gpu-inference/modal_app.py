@@ -25,7 +25,10 @@ image = (
         "httpx>=0.27.0",
         "edge-tts>=6.1.12",
         "pillow>=10.4.0",
+        "rembg>=2.0.59",
+        "onnxruntime>=1.19.0",
     )
+    .run_commands('python -c "from rembg import new_session; new_session(\'u2netp\')"')
 )
 
 VOICE_BY_LANG = {
@@ -130,14 +133,20 @@ def fastapi_app():
     class ExtractAudioRequest(BaseModel):
         videoUrl: str
 
+    class ExtractFrameRequest(BaseModel):
+        videoUrl: str
+        frameSec: float = 1.0
+        bgColor: Optional[str] = None
+
     @api.get("/health")
     async def health():
         return {"ok": True, "service": "sceneflow-gpu-inference"}
 
     @api.post("/extract-frame", dependencies=[Depends(verify_bearer)])
     async def extract_frame(request: Request):
-        req = ExtractAudioRequest.model_validate(await request.json())
+        req = ExtractFrameRequest.model_validate(await request.json())
         import httpx
+        from PIL import Image
 
         with tempfile.TemporaryDirectory() as tmp:
             vid_path = os.path.join(tmp, "input.mp4")
@@ -148,8 +157,9 @@ def fastapi_app():
                 with open(vid_path, "wb") as f:
                     f.write(resp.content)
 
+            seek_sec = max(0.0, float(req.frameSec))
             res = subprocess.run(
-                ["ffmpeg", "-y", "-ss", "1.0", "-i", vid_path, "-vframes", "1", "-q:v", "2", jpg_path],
+                ["ffmpeg", "-y", "-ss", f"{seek_sec:.2f}", "-i", vid_path, "-vframes", "1", "-q:v", "2", jpg_path],
                 capture_output=True,
                 text=True,
             )
@@ -160,6 +170,24 @@ def fastapi_app():
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
+
+            if req.bgColor and req.bgColor.startswith("#") and len(req.bgColor) in (4, 7):
+                try:
+                    from rembg import new_session, remove
+
+                    with open(jpg_path, "rb") as f:
+                        fg_bytes = remove(f.read(), session=new_session("u2netp"))
+                    fg = Image.open(io.BytesIO(fg_bytes)).convert("RGBA")
+                    hex_c = req.bgColor.lstrip("#")
+                    if len(hex_c) == 3:
+                        hex_c = "".join(c * 2 for c in hex_c)
+                    rgb = tuple(int(hex_c[i : i + 2], 16) for i in (0, 2, 4))
+                    bg = Image.new("RGBA", fg.size, (*rgb, 255))
+                    composed = Image.alpha_composite(bg, fg).convert("RGB")
+                    composed.save(jpg_path, "JPEG", quality=92)
+                except Exception:
+                    pass
+
             with open(jpg_path, "rb") as f:
                 image_url = _upload_to_r2(
                     f.read(),
