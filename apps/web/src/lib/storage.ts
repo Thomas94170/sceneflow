@@ -181,7 +181,7 @@ export function createR2PresignedUrl(input: {
 }
 
 /** Re-sign an R2 URL if it points to our private R2 endpoint, so expired signed URLs stay readable. */
-export function refreshR2SignedUrlIfNeeded(url: string, expiresInSec = 3600): string {
+export function refreshR2SignedUrlIfNeeded(url: string, expiresInSec = 86400): string {
   if (!url || !isR2Configured()) return url;
   try {
     const parsed = new URL(url);
