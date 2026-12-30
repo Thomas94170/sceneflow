@@ -184,6 +184,109 @@ export class HttpHeyGenAvatarProvider implements AvatarProvider {
 
   constructor(private readonly opts: AdapterHttpOptions = {}) {}
 
+  private async createPhotoAvatar(
+    apiKey: string,
+    imageUrl: string,
+    onCreated?: (avatarId: string) => Promise<void> | void,
+  ): Promise<string | undefined> {
+    const avatarRes = await fetchWithBoundedRetry(
+      "https://api.heygen.com/v3/avatars",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Api-Key": apiKey,
+        },
+        body: JSON.stringify({
+          type: "photo",
+          name: `SceneFlow Avatar ${Date.now()}`,
+          file: {
+            type: "url",
+            url: imageUrl,
+          },
+        }),
+      },
+      { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
+    );
+    const avatarData = (await avatarRes.json().catch(() => ({}))) as {
+      id?: string;
+      data?: {
+        id?: string;
+        avatar_id?: string;
+        avatar_item?: { id?: string };
+        avatar_group?: { id?: string };
+      };
+    };
+    const rawCreatedId =
+      avatarData.id ??
+      avatarData.data?.avatar_item?.id ??
+      avatarData.data?.avatar_group?.id ??
+      avatarData.data?.id ??
+      avatarData.data?.avatar_id;
+    const createdId = typeof rawCreatedId === "string" ? rawCreatedId.trim() : "";
+    if (!createdId || /^https?:\/\//i.test(createdId)) {
+      return undefined;
+    }
+    try {
+      await onCreated?.(createdId);
+    } catch (err) {
+      console.warn(
+        "[heygen] onExternalAvatarCreated persistence warning:",
+        err instanceof Error ? err.message : err,
+      );
+    }
+    return createdId;
+  }
+
+  private async postHeyGenVideo(
+    apiKey: string,
+    avatarId: string,
+    audioUrl: string,
+    allowPropagationRetries: boolean,
+  ): Promise<{ res: Response | null; notFoundError: Error | null }> {
+    const videoBody = JSON.stringify({
+      type: "avatar",
+      avatar_id: avatarId,
+      audio_url: audioUrl,
+      resolution: "720p",
+      aspect_ratio: "9:16",
+    });
+    const maxAttempts = allowPropagationRetries ? 6 : 1;
+    let lastNotFound: Error | null = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0 && this.opts.backoffMs !== 0) {
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      try {
+        const candidate = await fetchWithBoundedRetry(
+          "https://api.heygen.com/v3/videos",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Api-Key": apiKey,
+            },
+            body: videoBody,
+          },
+          { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
+        );
+        return { res: candidate, notFoundError: null };
+      } catch (err) {
+        const isNotFound = err instanceof Error && err.message.includes("404");
+        const isConflict = err instanceof Error && err.message.includes("409");
+        if (!allowPropagationRetries && isNotFound) {
+          lastNotFound = err;
+          return { res: null, notFoundError: lastNotFound };
+        }
+        if (attempt < maxAttempts - 1 && (isNotFound || isConflict)) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    return { res: null, notFoundError: lastNotFound };
+  }
+
   async renderTalkingHead(input: AvatarRenderInput) {
     const apiKey = this.opts.apiKey ?? process.env.HEYGEN_API_KEY;
     if (!apiKey) {
@@ -191,91 +294,53 @@ export class HttpHeyGenAvatarProvider implements AvatarProvider {
     }
 
     const fetchImpl = this.opts.fetchFn ?? fetch;
+    const cachedId = input.externalAvatarId?.trim();
+    const isHttpPortrait = /^https?:\/\//i.test(input.characterBaseImageUrl);
 
-    // 1. Register Photo Avatar via HeyGen v3/avatars when given an image URL
-    let avatarId = input.characterBaseImageUrl;
-    if (/^https?:\/\//i.test(input.characterBaseImageUrl)) {
-      const avatarRes = await fetchWithBoundedRetry(
-        "https://api.heygen.com/v3/avatars",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Api-Key": apiKey,
-          },
-          body: JSON.stringify({
-            type: "photo",
-            name: `SceneFlow Avatar ${Date.now()}`,
-            file: {
-              type: "url",
-              url: input.characterBaseImageUrl,
-            },
-          }),
-        },
-        { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
+    // 1. Reuse cached HeyGen avatar ID when available; otherwise register Photo Avatar via HeyGen v3/avatars
+    let avatarId = cachedId || input.characterBaseImageUrl;
+    let usedCachedId = Boolean(cachedId);
+    if (!usedCachedId && isHttpPortrait) {
+      const createdId = await this.createPhotoAvatar(
+        apiKey,
+        input.characterBaseImageUrl,
+        input.onExternalAvatarCreated,
       );
-      const avatarData = (await avatarRes.json().catch(() => ({}))) as {
-        id?: string;
-        data?: {
-          id?: string;
-          avatar_id?: string;
-          avatar_item?: { id?: string };
-          avatar_group?: { id?: string };
-        };
-      };
-      const createdId =
-        avatarData.id ??
-        avatarData.data?.avatar_item?.id ??
-        avatarData.data?.avatar_group?.id ??
-        avatarData.data?.id ??
-        avatarData.data?.avatar_id;
       if (createdId) {
         avatarId = createdId;
       }
     }
 
-    // 2. Start HeyGen v3 video generation (allow brief propagation delay after /v3/avatars)
-    const videoBody = JSON.stringify({
-      type: "avatar",
-      avatar_id: avatarId,
-      audio_url: input.audioUrl,
-      resolution: "720p",
-      aspect_ratio: "9:16",
-    });
-    let res: Response | null = null;
-    for (let attempt = 0; attempt < 6; attempt++) {
-      if (attempt > 0 && this.opts.backoffMs !== 0) {
-        await new Promise((r) => setTimeout(r, 3000));
-      }
-      const candidate = await fetchWithBoundedRetry(
-        "https://api.heygen.com/v3/videos",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Api-Key": apiKey,
-          },
-          body: videoBody,
-        },
-        { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
-      ).catch((err) => {
-        if (
-          attempt < 5 &&
-          err instanceof Error &&
-          (err.message.includes("404") || err.message.includes("409"))
-        ) {
-          return null;
-        }
-        throw err;
-      });
-      if (candidate) {
-        res = candidate;
-        break;
+    // 2. Start HeyGen v3 video generation; if a cached ID returns 404 (stale/deleted), recreate once
+    let { res, notFoundError } = await this.postHeyGenVideo(
+      apiKey,
+      avatarId,
+      input.audioUrl,
+      !usedCachedId,
+    );
+    if (!res && usedCachedId && notFoundError && isHttpPortrait) {
+      const recreatedId = await this.createPhotoAvatar(
+        apiKey,
+        input.characterBaseImageUrl,
+        input.onExternalAvatarCreated,
+      );
+      if (recreatedId) {
+        avatarId = recreatedId;
+        usedCachedId = false;
+        const retryResult = await this.postHeyGenVideo(apiKey, avatarId, input.audioUrl, true);
+        res = retryResult.res;
       }
     }
     if (!res) {
-      throw new Error("HeyGen /v3/videos failed after avatar propagation retries");
+      throw notFoundError ?? new Error("HeyGen /v3/videos failed after avatar propagation retries");
     }
+
+    const resolvedExternalId =
+      avatarId && !/^https?:\/\//i.test(avatarId) ? avatarId : undefined;
+    const withExternalId = (videoUrl: string) => ({
+      videoUrl,
+      ...(resolvedExternalId ? { externalAvatarId: resolvedExternalId } : {}),
+    });
 
     const data = (await res.json().catch(() => ({}))) as {
       id?: string;
@@ -284,12 +349,12 @@ export class HttpHeyGenAvatarProvider implements AvatarProvider {
       videoUrl?: string;
     };
     if (data.videoUrl || data.video_url || data.data?.video_url) {
-      return { videoUrl: (data.videoUrl ?? data.video_url ?? data.data?.video_url)! };
+      return withExternalId((data.videoUrl ?? data.video_url ?? data.data?.video_url)!);
     }
 
     const videoId = data.id ?? data.data?.video_id ?? data.data?.id;
     if (!videoId) {
-      return { videoUrl: `https://r2.sceneflow.local/video/heygen-${Date.now()}.mp4` };
+      return withExternalId(`https://r2.sceneflow.local/video/heygen-${Date.now()}.mp4`);
     }
 
     // 3. Poll HeyGen status until completed
@@ -325,16 +390,14 @@ export class HttpHeyGenAvatarProvider implements AvatarProvider {
       const jobVideoUrl = statusData.video_url ?? statusData.data?.video_url;
       const jobError = statusData.error ?? statusData.data?.error;
       if (jobStatus === "completed" && jobVideoUrl) {
-        return { videoUrl: jobVideoUrl };
+        return withExternalId(jobVideoUrl);
       }
       if (jobStatus === "failed") {
         throw new Error(jobError ?? "HeyGen video generation failed");
       }
     }
 
-    return {
-      videoUrl: `https://r2.sceneflow.local/video/heygen-${videoId}.mp4`,
-    };
+    return withExternalId(`https://r2.sceneflow.local/video/heygen-${videoId}.mp4`);
   }
 }
 

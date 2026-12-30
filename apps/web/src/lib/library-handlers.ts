@@ -20,6 +20,77 @@ import {
   type ProviderTier,
 } from "@sceneflow/provider-router";
 
+const SIGNED_URL_QUERY_PARAMS = new Set([
+  "signature",
+  "expires",
+  "key-pair-id",
+  "policy",
+  "token",
+]);
+
+export function normalizePortraitCacheKey(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const kept = new URLSearchParams();
+    parsed.searchParams.forEach((value, key) => {
+      const lower = key.toLowerCase();
+      if (lower.startsWith("x-amz-") || SIGNED_URL_QUERY_PARAMS.has(lower)) {
+        return;
+      }
+      kept.append(key, value);
+    });
+    const qs = kept.toString();
+    return `${parsed.origin}${parsed.pathname}${qs ? `?${qs}` : ""}`;
+  } catch {
+    return trimmed.split("#")[0];
+  }
+}
+
+function asPlainRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+export function resolveCachedHeygenAvatarId(
+  voiceProviderConfig: unknown,
+  portraitUrl?: string | null,
+): string | undefined {
+  const cfg = asPlainRecord(voiceProviderConfig);
+  const avatarMap = asPlainRecord(cfg.heygenAvatarIdsByPortrait);
+  if (portraitUrl) {
+    const key = normalizePortraitCacheKey(portraitUrl);
+    const byPortrait = typeof avatarMap[key] === "string" ? avatarMap[key].trim() : "";
+    if (byPortrait) return byPortrait;
+    if (Object.keys(avatarMap).length > 0) return undefined;
+  }
+  const flat = typeof cfg.heygenAvatarId === "string" ? cfg.heygenAvatarId.trim() : "";
+  return flat || undefined;
+}
+
+export function mergeHeygenAvatarConfig(
+  prevConfig: unknown,
+  portraitUrl: string,
+  avatarId: string,
+): Record<string, unknown> {
+  const base = asPlainRecord(prevConfig);
+  const cleanId = avatarId.trim();
+  const key = normalizePortraitCacheKey(portraitUrl);
+  if (!cleanId || !key) return base;
+  return {
+    ...base,
+    heygenAvatarId: cleanId,
+    heygenAvatarIdsByPortrait: {
+      ...asPlainRecord(base.heygenAvatarIdsByPortrait),
+      [key]: cleanId,
+    },
+  };
+}
+
+const heygenRenderInFlight = new Map<string, Promise<Response>>();
+
 export function buildLocalizedVoiceGreeting(name: string, language = "en"): string {
   const safeName = name.trim() || "Creator";
   switch (language.toLowerCase()) {
@@ -457,6 +528,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
     }
 
     let generatedAvatarUrl: string | undefined;
+    let createdHeygenAvatarId: string | undefined;
     let avatarWarning: string | undefined;
     if (
       body.generateAvatarVideo === true &&
@@ -472,7 +544,13 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
           characterBaseImageUrl: portraitImageUrl,
           audioUrl: publicPreviewAudioUrl,
           targetDurationSec: 5,
+          onExternalAvatarCreated: (id) => {
+            createdHeygenAvatarId = id;
+          },
         });
+        if (rendered.externalAvatarId) {
+          createdHeygenAvatarId = rendered.externalAvatarId;
+        }
         if (rendered.videoUrl && !rendered.videoUrl.includes("sceneflow.local")) {
           generatedAvatarUrl = rendered.videoUrl;
         }
@@ -517,6 +595,9 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
         },
         ...(avatarType === "video_twin" ? { extractedFromVideo: true } : {}),
         ...(clonedVoiceId ? { clonedVoice: true } : {}),
+        ...(createdHeygenAvatarId
+          ? mergeHeygenAvatarConfig({}, portraitImageUrl ?? sheet.baseImageUrl, createdHeygenAvatarId)
+          : {}),
         ...(generatedAvatarUrl
           ? {
               generatedAvatarUrl,
@@ -652,6 +733,11 @@ export async function handleUpdateCharacterPreview(
         characterId,
         workspaceId: body.workspaceId,
         baseImageUrl: frame.imageUrl,
+        voiceProviderConfig: {
+          ...prevConfig,
+          heygenAvatarId:
+            resolveCachedHeygenAvatarId(prevConfig, frame.imageUrl) ?? undefined,
+        },
       });
       return NextResponse.json({ character: updated }, { status: 200 });
     }
@@ -775,34 +861,86 @@ export async function handleUpdateCharacterPreview(
       );
     }
 
-    const heygen = router.getAvatarProvider("premium");
-    const rendered = await heygen.renderTalkingHead({
-      characterBaseImageUrl: portraitUrl,
-      audioUrl,
-      targetDurationSec: 5,
-    });
-    if (!rendered.videoUrl || rendered.videoUrl.includes("sceneflow.local")) {
-      return NextResponse.json(
-        { error: "HeyGen did not return a playable video URL" },
-        { status: 502 },
-      );
+    const workspaceId = body.workspaceId;
+    const portraitKey = normalizePortraitCacheKey(portraitUrl);
+    const lockKey = `${characterId}:${portraitKey}`;
+    const existingInFlight = heygenRenderInFlight.get(lockKey);
+    if (existingInFlight) {
+      const sharedRes = await existingInFlight;
+      return sharedRes.clone();
     }
 
-    const nextVideoMap = {
-      ...((prevConfig.generatedAvatarsByLang ?? {}) as Record<string, string>),
-      [activeLang]: rendered.videoUrl,
+    const runHeygenRender = async (): Promise<Response> => {
+      const cachedHeygenAvatarId = resolveCachedHeygenAvatarId(prevConfig, portraitUrl);
+
+      const loadLatestConfig = async (): Promise<Record<string, unknown>> => {
+        const latestChars = await listCharactersByWorkspace(db, workspaceId);
+        const latestChar = latestChars.find((c) => c.id === characterId);
+        return asPlainRecord(latestChar?.voiceProviderConfig ?? prevConfig);
+      };
+
+      const heygen = router.getAvatarProvider("premium");
+      const rendered = await heygen.renderTalkingHead({
+        characterBaseImageUrl: portraitUrl,
+        audioUrl,
+        targetDurationSec: 5,
+        ...(cachedHeygenAvatarId ? { externalAvatarId: cachedHeygenAvatarId } : {}),
+        onExternalAvatarCreated: async (newAvatarId) => {
+          const latestConfig = await loadLatestConfig();
+          const merged = mergeHeygenAvatarConfig(latestConfig, portraitUrl, newAvatarId);
+          await updateCharacterAssets(db, {
+            characterId,
+            workspaceId,
+            voiceProviderConfig: merged,
+          });
+        },
+      });
+
+      const resolvedAvatarId = rendered.externalAvatarId?.trim() || cachedHeygenAvatarId;
+      if (!rendered.videoUrl || rendered.videoUrl.includes("sceneflow.local")) {
+        if (resolvedAvatarId && resolvedAvatarId !== cachedHeygenAvatarId) {
+          const latestConfig = await loadLatestConfig();
+          await updateCharacterAssets(db, {
+            characterId,
+            workspaceId,
+            voiceProviderConfig: mergeHeygenAvatarConfig(latestConfig, portraitUrl, resolvedAvatarId),
+          });
+        }
+        return NextResponse.json(
+          { error: "HeyGen did not return a playable video URL" },
+          { status: 502 },
+        );
+      }
+
+      const latestConfig = await loadLatestConfig();
+      const baseWithAvatarId = resolvedAvatarId
+        ? mergeHeygenAvatarConfig(latestConfig, portraitUrl, resolvedAvatarId)
+        : latestConfig;
+      const nextVideoMap = {
+        ...asPlainRecord(baseWithAvatarId.generatedAvatarsByLang),
+        [activeLang]: rendered.videoUrl,
+      };
+      const nextConfig = {
+        ...baseWithAvatarId,
+        generatedAvatarUrl: rendered.videoUrl,
+        generatedAvatarsByLang: nextVideoMap,
+      };
+      const updated = await updateCharacterAssets(db, {
+        characterId,
+        workspaceId,
+        voiceProviderConfig: nextConfig,
+      });
+      return NextResponse.json({ character: updated }, { status: 200 });
     };
-    const nextConfig = {
-      ...prevConfig,
-      generatedAvatarUrl: rendered.videoUrl,
-      generatedAvatarsByLang: nextVideoMap,
-    };
-    const updated = await updateCharacterAssets(db, {
-      characterId,
-      workspaceId: body.workspaceId,
-      voiceProviderConfig: nextConfig,
-    });
-    return NextResponse.json({ character: updated }, { status: 200 });
+
+    const inflightPromise = runHeygenRender();
+    heygenRenderInFlight.set(lockKey, inflightPromise);
+    try {
+      const res = await inflightPromise;
+      return res.clone();
+    } finally {
+      heygenRenderInFlight.delete(lockKey);
+    }
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update character preview" },

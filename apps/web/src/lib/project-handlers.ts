@@ -14,9 +14,11 @@ import {
   listProjectVariants,
   refundReservedCredits,
   reserveCreditsForJob,
+  updateCharacterAssets,
   updateProjectSceneGraph,
   type DrizzleDb,
 } from "@sceneflow/db";
+import { mergeHeygenAvatarConfig, resolveCachedHeygenAvatarId } from "./library-handlers";
 import { compileSceneGraphFromBrief, type DirectorRule } from "@sceneflow/director";
 import {
   PlanUpgradeRequiredError,
@@ -617,6 +619,10 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
       (parsed.data.characterId
         ? workspaceChars.find((c) => c.id === parsed.data.characterId)
         : undefined) ?? workspaceChars.find((c) => !c.baseImageUrl.includes("sceneflow.local")) ?? workspaceChars[0];
+    const matchedPortraitUrl = matchedChar ? refreshR2SignedUrlIfNeeded(matchedChar.baseImageUrl) : undefined;
+    const cachedExternalAvatarId = matchedChar
+      ? resolveCachedHeygenAvatarId(matchedChar.voiceProviderConfig, matchedPortraitUrl)
+      : undefined;
 
     let renderResult;
     try {
@@ -624,8 +630,23 @@ export async function handleRenderProject(req: Request, projectId: string, deps:
         sceneGraph: parsed.data,
         tier: policy.avatarTier,
         router: deps.router,
-        characterBaseImageUrl: matchedChar ? refreshR2SignedUrlIfNeeded(matchedChar.baseImageUrl) : undefined,
+        characterBaseImageUrl: matchedPortraitUrl,
         pulidEmbeddingRef: matchedChar?.pulidEmbeddingRef ?? undefined,
+        externalAvatarId: cachedExternalAvatarId,
+        onExternalAvatarCreated:
+          matchedChar && matchedPortraitUrl
+            ? async (newAvatarId) => {
+                await updateCharacterAssets(db, {
+                  characterId: matchedChar.id,
+                  workspaceId: body.workspaceId!,
+                  voiceProviderConfig: mergeHeygenAvatarConfig(
+                    matchedChar.voiceProviderConfig,
+                    matchedPortraitUrl,
+                    newAvatarId,
+                  ),
+                });
+              }
+            : undefined,
         checkpoint,
         retryBackoffMs: deps.retryBackoffMs ?? 0,
       });
@@ -774,6 +795,16 @@ export async function handleCreateAbHooks(req: Request, projectId: string, deps:
       generatedUrls: [],
     };
 
+    const abChars = await listCharactersByWorkspace(db, body.workspaceId);
+    const abChar =
+      (parsed.data.characterId
+        ? abChars.find((c) => c.id === parsed.data.characterId)
+        : undefined) ?? abChars.find((c) => !c.baseImageUrl.includes("sceneflow.local")) ?? abChars[0];
+    const abPortraitUrl = abChar ? refreshR2SignedUrlIfNeeded(abChar.baseImageUrl) : undefined;
+    const abCachedExternalAvatarId = abChar
+      ? resolveCachedHeygenAvatarId(abChar.voiceProviderConfig, abPortraitUrl)
+      : undefined;
+
     let rendered;
     try {
       rendered = await runAbHooksSegmentedRender({
@@ -781,6 +812,23 @@ export async function handleCreateAbHooks(req: Request, projectId: string, deps:
         hooks,
         bodyAlreadyRendered,
         router: deps.router,
+        characterBaseImageUrl: abPortraitUrl,
+        pulidEmbeddingRef: abChar?.pulidEmbeddingRef ?? undefined,
+        externalAvatarId: abCachedExternalAvatarId,
+        onExternalAvatarCreated:
+          abChar && abPortraitUrl
+            ? async (newAvatarId) => {
+                await updateCharacterAssets(db, {
+                  characterId: abChar.id,
+                  workspaceId: body.workspaceId!,
+                  voiceProviderConfig: mergeHeygenAvatarConfig(
+                    abChar.voiceProviderConfig,
+                    abPortraitUrl,
+                    newAvatarId,
+                  ),
+                });
+              }
+            : undefined,
         checkpoint,
         retryBackoffMs: deps.retryBackoffMs ?? 0,
       });
