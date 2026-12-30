@@ -85,8 +85,21 @@ export async function handleListCharacters(req: Request, deps: LibraryDeps = {})
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
+    const refreshLangMap = (raw: unknown): Record<string, string> | undefined => {
+      if (!raw || typeof raw !== "object") return undefined;
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof v === "string" && v) {
+          out[k] = refreshR2SignedUrlIfNeeded(v);
+        }
+      }
+      return Object.keys(out).length > 0 ? out : undefined;
+    };
+
     const characters = (await listCharactersByWorkspace(db, workspaceId)).map((c) => {
       const vc = (c.voiceProviderConfig ?? {}) as Record<string, unknown>;
+      const previewAudioByLang = refreshLangMap(vc.previewAudioByLang);
+      const generatedAvatarsByLang = refreshLangMap(vc.generatedAvatarsByLang);
       return {
         ...c,
         baseImageUrl: refreshR2SignedUrlIfNeeded(c.baseImageUrl),
@@ -104,6 +117,8 @@ export async function handleListCharacters(req: Request, deps: LibraryDeps = {})
           ...(typeof vc.generatedAvatarUrl === "string"
             ? { generatedAvatarUrl: refreshR2SignedUrlIfNeeded(vc.generatedAvatarUrl) }
             : {}),
+          ...(previewAudioByLang ? { previewAudioByLang } : {}),
+          ...(generatedAvatarsByLang ? { generatedAvatarsByLang } : {}),
         },
       };
     });
@@ -491,9 +506,17 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
         tier: clonedVoiceId ? "premium" : tier,
         language: body.language ?? "en",
         previewAudioUrl: publicPreviewAudioUrl,
+        previewAudioByLang: {
+          [body.language ?? "en"]: publicPreviewAudioUrl,
+        },
         ...(avatarType === "video_twin" ? { extractedFromVideo: true } : {}),
         ...(clonedVoiceId ? { clonedVoice: true } : {}),
-        ...(generatedAvatarUrl ? { generatedAvatarUrl } : {}),
+        ...(generatedAvatarUrl
+          ? {
+              generatedAvatarUrl,
+              generatedAvatarsByLang: { [body.language ?? "en"]: generatedAvatarUrl },
+            }
+          : {}),
       },
     });
 
@@ -562,6 +585,7 @@ export async function handleUpdateCharacterPreview(
       language?: string;
       voiceTone?: VoiceToneDirective;
       previewScript?: string;
+      forceRegenerate?: boolean;
     };
     const userId = body.userId ?? req.headers.get("x-user-id");
     if (
@@ -623,6 +647,28 @@ export async function handleUpdateCharacterPreview(
 
     if (body.action === "voice") {
       const targetLang = body.language ?? String(prevConfig.language ?? "en");
+      const prevAudioMap = (prevConfig.previewAudioByLang ?? {}) as Record<string, string>;
+      const prevVideoMap = (prevConfig.generatedAvatarsByLang ?? {}) as Record<string, string>;
+
+      if (
+        !body.forceRegenerate &&
+        !body.previewScript?.trim() &&
+        prevAudioMap[targetLang]
+      ) {
+        const nextConfig = {
+          ...prevConfig,
+          language: targetLang,
+          previewAudioUrl: prevAudioMap[targetLang],
+          generatedAvatarUrl: prevVideoMap[targetLang] ?? null,
+        };
+        const updated = await updateCharacterAssets(db, {
+          characterId,
+          workspaceId: body.workspaceId,
+          voiceProviderConfig: nextConfig,
+        });
+        return NextResponse.json({ character: updated, cached: true }, { status: 200 });
+      }
+
       let textToSpeak =
         body.previewScript?.trim() || buildLocalizedVoiceGreeting(char.name, targetLang);
 
@@ -688,10 +734,16 @@ export async function handleUpdateCharacterPreview(
         }
       }
 
+      const nextAudioMap = {
+        ...((prevConfig.previewAudioByLang ?? {}) as Record<string, string>),
+        [targetLang]: publicAudioUrl,
+      };
       const nextConfig = {
         ...prevConfig,
         language: targetLang,
         previewAudioUrl: publicAudioUrl,
+        previewAudioByLang: nextAudioMap,
+        generatedAvatarUrl: prevVideoMap[targetLang] ?? null,
       };
       const updated = await updateCharacterAssets(db, {
         characterId,
@@ -702,6 +754,7 @@ export async function handleUpdateCharacterPreview(
     }
 
     // action === "heygen_video"
+    const activeLang = String(prevConfig.language ?? "en");
     const portraitUrl = refreshR2SignedUrlIfNeeded(char.baseImageUrl);
     const audioUrl = refreshR2SignedUrlIfNeeded(String(prevConfig.previewAudioUrl ?? ""));
     if (!portraitUrl || !/^https?:\/\//i.test(audioUrl) || audioUrl.includes("sceneflow.local")) {
@@ -724,9 +777,14 @@ export async function handleUpdateCharacterPreview(
       );
     }
 
+    const nextVideoMap = {
+      ...((prevConfig.generatedAvatarsByLang ?? {}) as Record<string, string>),
+      [activeLang]: rendered.videoUrl,
+    };
     const nextConfig = {
       ...prevConfig,
       generatedAvatarUrl: rendered.videoUrl,
+      generatedAvatarsByLang: nextVideoMap,
     };
     const updated = await updateCharacterAssets(db, {
       characterId,

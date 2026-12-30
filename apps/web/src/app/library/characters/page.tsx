@@ -27,6 +27,8 @@ interface CharacterItem {
     previewAudioUrl?: string;
     extractedFromVideo?: boolean;
     generatedAvatarUrl?: string;
+    previewAudioByLang?: Record<string, string>;
+    generatedAvatarsByLang?: Record<string, string>;
   };
 }
 
@@ -708,6 +710,46 @@ export default function LibraryCharactersPage() {
               </div>
             )}
 
+            {characters.some((ch) => ch.avatarType === "video_twin" && ch.referenceVideoUrl) && (
+              <div style={{ display: "grid", gap: 6, padding: 10, borderRadius: 8, border: "1px solid #27272a", background: "#09090b" }}>
+                <label style={{ fontSize: 11, color: "#a1a1aa" }}>
+                  Ou réutiliser la vidéo d&apos;un avatar existant (sans re-filmer) :
+                </label>
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const chosen = characters.find((ch) => ch.id === e.target.value);
+                    if (chosen?.referenceVideoUrl) {
+                      setReferenceVideoUrl(chosen.referenceVideoUrl);
+                      setCalibrationDurationSec(30);
+                      setConsentChecked(true);
+                      setStatus({
+                        type: "ok",
+                        text: `Vidéo de calibration de "${chosen.name}" réutilisée !`,
+                      });
+                    }
+                  }}
+                  style={{
+                    padding: 8,
+                    borderRadius: 8,
+                    border: "1px solid #3f3f46",
+                    background: "#18181b",
+                    color: "#fafafa",
+                    fontSize: 12,
+                  }}
+                >
+                  <option value="">-- Choisir un avatar existant --</option>
+                  {characters
+                    .filter((ch) => ch.avatarType === "video_twin" && ch.referenceVideoUrl)
+                    .map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        {ch.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
+
             {referenceVideoUrl && (
               <div style={{ display: "flex", alignItems: "center", gap: 12, padding: 10, borderRadius: 8, background: "#064e3b", color: "#a7f3d0", fontSize: 12 }}>
                 <video
@@ -1031,6 +1073,64 @@ export default function LibraryCharactersPage() {
                   >
                     {subtitle}
                   </span>
+                  {c.avatarType === "video_twin" && (
+                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                      {Object.keys({
+                        ...(c.voiceProviderConfig?.previewAudioByLang ?? {}),
+                        ...(c.voiceProviderConfig?.generatedAvatarsByLang ?? {}),
+                      }).map((lng) => {
+                        const hasVid = Boolean(c.voiceProviderConfig?.generatedAvatarsByLang?.[lng]);
+                        const isActive = (c.voiceProviderConfig?.language ?? "en") === lng;
+                        return (
+                          <button
+                            key={lng}
+                            type="button"
+                            disabled={cardBusyId === c.id}
+                            onClick={async () => {
+                              if (!selected) return;
+                              setCardBusyId(c.id);
+                              try {
+                                const res = await fetch(
+                                  `/api/library/characters/${encodeURIComponent(c.id)}/preview`,
+                                  {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({
+                                      workspaceId: selected.workspaceId,
+                                      userId: selected.userId,
+                                      action: "voice",
+                                      language: lng,
+                                    }),
+                                  },
+                                );
+                                const d = (await res.json()) as { character?: CharacterItem };
+                                if (res.ok && d.character) {
+                                  setCharacters((prev) =>
+                                    prev.map((item) => (item.id === c.id ? d.character! : item)),
+                                  );
+                                }
+                              } finally {
+                                setCardBusyId(null);
+                              }
+                            }}
+                            style={{
+                              padding: "2px 7px",
+                              borderRadius: 999,
+                              border: isActive ? "1px solid #6366f1" : "1px solid #27272a",
+                              background: isActive ? "#312e81" : "#18181b",
+                              color: hasVid ? "#34d399" : "#d4d4d8",
+                              fontSize: 10,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                            title={hasVid ? "Vidéo HeyGen + voix en cache (0 crédit)" : "Voix en cache"}
+                          >
+                            {lng.toUpperCase()} {hasVid ? "🎬" : "🔊"}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {(c.voiceProviderConfig?.previewAudioUrl || c.extractedVoiceRefUrl) &&
