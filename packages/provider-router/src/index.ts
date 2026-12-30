@@ -37,12 +37,19 @@ export interface AvatarRenderInput {
   pulidEmbeddingRef?: string;
   audioUrl: string;
   targetDurationSec?: number;
+  externalAvatarId?: string;
+  onExternalAvatarCreated?: (avatarId: string) => Promise<void> | void;
+}
+
+export interface AvatarRenderOutput {
+  videoUrl: string;
+  externalAvatarId?: string;
 }
 
 export interface AvatarProvider {
   readonly id: string;
   readonly tier: ProviderTier;
-  renderTalkingHead(input: AvatarRenderInput): Promise<{ videoUrl: string }>;
+  renderTalkingHead(input: AvatarRenderInput): Promise<AvatarRenderOutput>;
 }
 
 export interface SearchResult {

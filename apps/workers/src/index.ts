@@ -49,6 +49,8 @@ export interface RunSegmentedRenderInput {
   sceneGraph: SceneGraph;
   characterBaseImageUrl?: string;
   pulidEmbeddingRef?: string | null;
+  externalAvatarId?: string;
+  onExternalAvatarCreated?: (avatarId: string) => Promise<void> | void;
   tier?: ProviderTier;
   router?: ProviderRouter;
   checkpoint?: RenderJobCheckpoint;
@@ -97,6 +99,7 @@ export async function runSegmentedRenderJob(
   const tier = input.tier ?? "open_source";
   const voiceProvider = router.getVoiceProvider(tier);
   const avatarProvider = router.getAvatarProvider(tier);
+  let activeExternalAvatarId = input.externalAvatarId?.trim() || undefined;
   const retryOpts = {
     maxAttempts: input.maxAttemptsPerStep ?? 3,
     backoffMs: input.retryBackoffMs ?? 0,
@@ -181,9 +184,17 @@ export async function runSegmentedRenderJob(
             pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
             audioUrl: voice.audioUrl,
             targetDurationSec: resolved.durationMs / 1000,
+            ...(activeExternalAvatarId ? { externalAvatarId: activeExternalAvatarId } : {}),
+            onExternalAvatarCreated: async (id) => {
+              activeExternalAvatarId = id;
+              await input.onExternalAvatarCreated?.(id);
+            },
           }),
         retryOpts,
       );
+      if (avatar.externalAvatarId) {
+        activeExternalAvatarId = avatar.externalAvatarId;
+      }
       avatarVideoUrl = avatar.videoUrl;
       checkpoint.generatedUrls.push(avatar.videoUrl);
       avatarCallsMade += 1;
@@ -369,6 +380,8 @@ export interface RunAbHooksSegmentedInput {
   checkpoint?: AbHooksCheckpoint;
   maxAttemptsPerStep?: number;
   retryBackoffMs?: number;
+  externalAvatarId?: string;
+  onExternalAvatarCreated?: (avatarId: string) => Promise<void> | void;
   concatWithFfmpeg?: (introUrl: string, bodyUrl: string, label: "A" | "B" | "C") => Promise<string>;
 }
 
@@ -398,6 +411,7 @@ export async function runAbHooksSegmentedRender(
   const tier = input.tier ?? "open_source";
   const voiceProvider = router.getVoiceProvider(tier);
   const avatarProvider = router.getAvatarProvider(tier);
+  let activeExternalAvatarId = input.externalAvatarId?.trim() || undefined;
   const retryOpts = {
     maxAttempts: input.maxAttemptsPerStep ?? 3,
     backoffMs: input.retryBackoffMs ?? 0,
@@ -432,9 +446,17 @@ export async function runAbHooksSegmentedRender(
                 input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
               pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
               audioUrl: voice.audioUrl,
+              ...(activeExternalAvatarId ? { externalAvatarId: activeExternalAvatarId } : {}),
+              onExternalAvatarCreated: async (id) => {
+                activeExternalAvatarId = id;
+                await input.onExternalAvatarCreated?.(id);
+              },
             }),
           retryOpts,
         );
+        if (avatar.externalAvatarId) {
+          activeExternalAvatarId = avatar.externalAvatarId;
+        }
         cachedBodyUrl = avatar.videoUrl;
         checkpoint.generatedUrls.push(avatar.videoUrl);
         bodyGpuCallsMade += 1;
@@ -469,9 +491,17 @@ export async function runAbHooksSegmentedRender(
               input.characterBaseImageUrl ?? "https://r2.sceneflow.local/characters/default.png",
             pulidEmbeddingRef: input.pulidEmbeddingRef ?? undefined,
             audioUrl: voice.audioUrl,
+            ...(activeExternalAvatarId ? { externalAvatarId: activeExternalAvatarId } : {}),
+            onExternalAvatarCreated: async (id) => {
+              activeExternalAvatarId = id;
+              await input.onExternalAvatarCreated?.(id);
+            },
           }),
         retryOpts,
       );
+      if (avatar.externalAvatarId) {
+        activeExternalAvatarId = avatar.externalAvatarId;
+      }
       introRenderUrl = avatar.videoUrl;
       checkpoint.generatedUrls.push(introRenderUrl);
       introGpuCallsMade += 1;
