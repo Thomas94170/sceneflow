@@ -9,6 +9,7 @@ import { MediaDropzone } from "@/components/MediaDropzone";
 import { WorkspaceSelector, type SelectedWorkspace } from "@/components/WorkspaceSelector";
 import { readFunnelProgress, saveFunnelProgress, type FunnelProgress } from "@/lib/funnel-state";
 import { canUseAvatarInEditor, type VoiceToneDirective } from "@/lib/avatar-approval";
+import { AVATAR_BG_PRESETS } from "@/lib/avatar-bg-presets";
 
 interface CharacterItem {
   id: string;
@@ -74,6 +75,9 @@ export default function LibraryCharactersPage() {
   const [bgColor, setBgColor] = useState("");
   const [frameSec, setFrameSec] = useState(1);
   const [brandPrimaryColor, setBrandPrimaryColor] = useState("#6366f1");
+  const [savedBackgrounds, setSavedBackgrounds] = useState<
+    Array<{ id: string; title: string; previewUrl: string }>
+  >([]);
   const [cardBusyId, setCardBusyId] = useState<string | null>(null);
   const [cardApprovals, setCardApprovals] = useState<
     Record<string, { voiceApproved: boolean; avatarApproved: boolean }>
@@ -122,6 +126,17 @@ export default function LibraryCharactersPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { brandKit?: { primaryColor?: string } } | null) => {
         if (d?.brandKit?.primaryColor) setBrandPrimaryColor(d.brandKit.primaryColor);
+      })
+      .catch(() => {});
+
+    fetch(`/api/library/saved-media?${params.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s: { items?: Array<{ id: string; title: string; mediaType: string; previewUrl: string }> } | null) => {
+        setSavedBackgrounds(
+          (s?.items ?? [])
+            .filter((item) => item.mediaType === "image")
+            .map((item) => ({ id: item.id, title: item.title, previewUrl: item.previewUrl })),
+        );
       })
       .catch(() => {});
   }, [selected]);
@@ -340,7 +355,8 @@ export default function LibraryCharactersPage() {
               consentStatus: "verified",
               previewScript: previewScript.trim() || undefined,
               voiceTone,
-              bgColor: bgColor || undefined,
+              bgColor: bgColor.startsWith("#") ? bgColor : undefined,
+              bgImageUrl: bgColor.startsWith("http") ? bgColor : undefined,
               frameSec,
             }
           : mode === "real"
@@ -825,6 +841,16 @@ export default function LibraryCharactersPage() {
                   <option value="#ffffff">Fond : Blanc studio</option>
                   <option value="#0c0c10">Fond : Sombre studio</option>
                   <option value={brandPrimaryColor}>Fond : Brand Kit ({brandPrimaryColor})</option>
+                  {AVATAR_BG_PRESETS.map((cat) => (
+                    <option key={cat.id} value={cat.fallbackImages[0].url}>
+                      Décor : {cat.label}
+                    </option>
+                  ))}
+                  {savedBackgrounds.map((bg) => (
+                    <option key={bg.id} value={bg.previewUrl}>
+                      Sauvegardé : {bg.title}
+                    </option>
+                  ))}
                 </select>
                 <select
                   value={String(frameSec)}
@@ -1175,7 +1201,8 @@ export default function LibraryCharactersPage() {
                                   workspaceId: selected.workspaceId,
                                   userId: selected.userId,
                                   action: "portrait",
-                                  bgColor: nextBg || undefined,
+                                  bgColor: nextBg.startsWith("#") ? nextBg : undefined,
+                                  bgImageUrl: nextBg.startsWith("http") ? nextBg : undefined,
                                   frameSec,
                                 }),
                               },
@@ -1206,6 +1233,16 @@ export default function LibraryCharactersPage() {
                         <option value="#ffffff">Fond : Blanc</option>
                         <option value="#0c0c10">Fond : Sombre</option>
                         <option value={brandPrimaryColor}>Fond : Brand Kit</option>
+                        {AVATAR_BG_PRESETS.map((cat) => (
+                          <option key={cat.id} value={cat.fallbackImages[0].url}>
+                            Décor : {cat.label}
+                          </option>
+                        ))}
+                        {savedBackgrounds.map((bg) => (
+                          <option key={bg.id} value={bg.previewUrl}>
+                            Sauvegardé : {bg.title}
+                          </option>
+                        ))}
                       </select>
 
                       <select

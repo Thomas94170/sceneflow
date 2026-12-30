@@ -51,6 +51,7 @@ import {
   type StorageCleaner,
 } from "./storage";
 import { resolveElevenLabsVoiceSettings, type VoiceToneDirective } from "./avatar-approval";
+import { resolveBackgroundPayload } from "./avatar-bg-presets";
 import { isValidUuid } from "./validation";
 
 interface LibraryDeps {
@@ -160,6 +161,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       previewScript?: string;
       voiceTone?: VoiceToneDirective;
       bgColor?: string;
+      bgImageUrl?: string;
       frameSec?: number;
       generateAvatarVideo?: boolean;
     };
@@ -309,11 +311,15 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       !effectiveTwinVideoUrl.includes("sceneflow.local")
     ) {
       try {
+        const bgPayload = resolveBackgroundPayload({
+          bgColor: body.bgColor,
+          bgImageUrl: body.bgImageUrl,
+        });
         const frame = await extractModalFrame(
           {
             videoUrl: effectiveTwinVideoUrl,
             frameSec: typeof body.frameSec === "number" ? body.frameSec : 1.0,
-            bgColor: body.bgColor?.trim() || undefined,
+            ...bgPayload,
           },
           { backoffMs: deps.retryBackoffMs ?? 0 },
         );
@@ -581,6 +587,7 @@ export async function handleUpdateCharacterPreview(
       userId?: string;
       action?: "portrait" | "voice" | "heygen_video";
       bgColor?: string;
+      bgImageUrl?: string;
       frameSec?: number;
       language?: string;
       voiceTone?: VoiceToneDirective;
@@ -626,11 +633,15 @@ export async function handleUpdateCharacterPreview(
         );
       }
       const freshVideoUrl = refreshR2SignedUrlIfNeeded(sourceVideo);
+      const bgPayload = resolveBackgroundPayload({
+        bgColor: body.bgColor,
+        bgImageUrl: body.bgImageUrl,
+      });
       const frame = await extractModalFrame(
         {
           videoUrl: freshVideoUrl,
           frameSec: typeof body.frameSec === "number" ? body.frameSec : 1.0,
-          bgColor: body.bgColor?.trim() || undefined,
+          ...bgPayload,
         },
         { backoffMs: deps.retryBackoffMs ?? 0 },
       );

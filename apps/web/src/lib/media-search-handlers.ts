@@ -48,6 +48,7 @@ export async function handleMediaSearch(req: Request, deps: MediaSearchDeps = {}
     const userId = url.searchParams.get("userId") ?? req.headers.get("x-user-id");
     const query = (url.searchParams.get("q") ?? "").trim();
     const provider = url.searchParams.get("provider") ?? "all";
+    const mediaType = url.searchParams.get("mediaType") ?? "video";
 
     if (!workspaceId || !userId || !isValidUuid(workspaceId)) {
       return NextResponse.json({ error: "Valid workspaceId and userId are required" }, { status: 400 });
@@ -80,6 +81,63 @@ export async function handleMediaSearch(req: Request, deps: MediaSearchDeps = {}
 
     const searchQ = encodeURIComponent(query || "technology");
     const items: StockMediaItem[] = [];
+
+    if (mediaType === "image") {
+      if (pexelsKey && (provider === "all" || provider === "pexels")) {
+        const res = await fetchWithBoundedRetry(
+          `https://api.pexels.com/v1/search?query=${searchQ}&per_page=5`,
+          { headers: { Authorization: pexelsKey } },
+          { fetchFn: deps.fetchFn, backoffMs: deps.backoffMs },
+        );
+        const data = (await res.json()) as {
+          photos?: Array<{ id: number; alt?: string; src?: { large2x?: string; large?: string } }>;
+        };
+        for (const p of data.photos ?? []) {
+          const imgUrl = p.src?.large2x ?? p.src?.large;
+          if (imgUrl) {
+            items.push({
+              id: `pexels-img-${p.id}`,
+              title: p.alt || `Pexels: ${query || "background"} #${p.id}`,
+              url: imgUrl,
+              thumbnailUrl: imgUrl,
+              durationSec: 0,
+              mediaType: "image",
+              source: "pexels",
+            });
+          }
+        }
+      }
+
+      if (pixabayKey && (provider === "all" || provider === "pixabay")) {
+        const res = await fetchWithBoundedRetry(
+          `https://pixabay.com/api/?key=${encodeURIComponent(pixabayKey)}&q=${searchQ}&image_type=photo&per_page=5`,
+          { method: "GET" },
+          { fetchFn: deps.fetchFn, backoffMs: deps.backoffMs },
+        );
+        const data = (await res.json()) as {
+          hits?: Array<{ id: number; tags?: string; largeImageURL?: string; webformatURL?: string }>;
+        };
+        for (const h of data.hits ?? []) {
+          const imgUrl = h.largeImageURL ?? h.webformatURL;
+          if (imgUrl) {
+            items.push({
+              id: `pixabay-img-${h.id}`,
+              title: h.tags ? h.tags.split(",")[0].trim() : `Pixabay #${h.id}`,
+              url: imgUrl,
+              thumbnailUrl: h.webformatURL ?? imgUrl,
+              durationSec: 0,
+              mediaType: "image",
+              source: "pixabay",
+            });
+          }
+        }
+      }
+
+      return NextResponse.json(
+        { items: items.slice(0, 5), mode: "live_api" },
+        { status: 200 },
+      );
+    }
 
     if (pexelsKey && (provider === "all" || provider === "pexels")) {
       const res = await fetchWithBoundedRetry(

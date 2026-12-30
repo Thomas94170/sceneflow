@@ -137,6 +137,8 @@ def fastapi_app():
         videoUrl: str
         frameSec: float = 1.0
         bgColor: Optional[str] = None
+        bgImageUrl: Optional[str] = None
+        blurBg: bool = True
 
     @api.get("/health")
     async def health():
@@ -171,7 +173,27 @@ def fastapi_app():
                     stderr=subprocess.DEVNULL,
                 )
 
-            if req.bgColor and req.bgColor.startswith("#") and len(req.bgColor) in (4, 7):
+            if req.bgImageUrl and req.bgImageUrl.startswith("http"):
+                try:
+                    from PIL import ImageFilter, ImageOps
+                    from rembg import new_session, remove
+
+                    with open(jpg_path, "rb") as f:
+                        fg_bytes = remove(f.read(), session=new_session("u2netp"))
+                    fg = Image.open(io.BytesIO(fg_bytes)).convert("RGBA")
+
+                    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as bg_client:
+                        bg_resp = await bg_client.get(req.bgImageUrl)
+                        bg_resp.raise_for_status()
+                    bg_raw = Image.open(io.BytesIO(bg_resp.content)).convert("RGBA")
+                    bg = ImageOps.fit(bg_raw, fg.size, method=Image.Resampling.LANCZOS)
+                    if req.blurBg:
+                        bg = bg.filter(ImageFilter.GaussianBlur(radius=4))
+                    composed = Image.alpha_composite(bg, fg).convert("RGB")
+                    composed.save(jpg_path, "JPEG", quality=92)
+                except Exception:
+                    pass
+            elif req.bgColor and req.bgColor.startswith("#") and len(req.bgColor) in (4, 7):
                 try:
                     from rembg import new_session, remove
 

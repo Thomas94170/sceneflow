@@ -23,7 +23,9 @@ export interface ElevenLabsCloneInput {
 }
 
 export async function extractModalFrame(
-  input: string | { videoUrl: string; frameSec?: number; bgColor?: string },
+  input:
+    | string
+    | { videoUrl: string; frameSec?: number; bgColor?: string; bgImageUrl?: string; blurBg?: boolean },
   opts: AdapterHttpOptions = {},
 ): Promise<{ imageUrl: string } | null> {
   const endpoint = opts.endpointUrl ?? process.env.MODAL_ENDPOINT_URL;
@@ -33,7 +35,13 @@ export async function extractModalFrame(
   const payload =
     typeof input === "string"
       ? { videoUrl: input }
-      : { videoUrl: input.videoUrl, frameSec: input.frameSec ?? 1.0, bgColor: input.bgColor };
+      : {
+          videoUrl: input.videoUrl,
+          frameSec: input.frameSec ?? 1.0,
+          bgColor: input.bgColor,
+          bgImageUrl: input.bgImageUrl,
+          blurBg: input.blurBg ?? true,
+        };
 
   const res = await fetchWithBoundedRetry(
     `${endpoint.replace(/\/$/, "")}/extract-frame`,
