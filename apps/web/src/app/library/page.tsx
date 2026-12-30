@@ -8,6 +8,7 @@ import {
   TEMPLATE_TARGETS,
   type TemplateTarget,
 } from "@/lib/apps-catalog";
+import { AvatarBackgroundTemplatesSection } from "@/components/AvatarBackgroundTemplatesSection";
 import { readClientSession } from "@/lib/client-session";
 import type { StockMediaItem } from "@/lib/media-search-handlers";
 import type { HydratedTemplate } from "@/lib/templates-handlers";
@@ -729,6 +730,21 @@ function LibraryTemplatesContent() {
           </div>
         )}
       </div>
+
+      <AvatarBackgroundTemplatesSection
+        workspaceId={workspaceId}
+        userId={userId}
+        onSaved={() => {
+          if (!workspaceId || !userId) return;
+          const qs = new URLSearchParams({ workspaceId, userId });
+          fetch(`/api/library/saved-media?${qs.toString()}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((s: { items?: SavedMediaItem[] } | null) => {
+              if (s?.items) setSavedItems(s.items);
+            })
+            .catch(() => {});
+        }}
+      />
     </div>
   );
 }
