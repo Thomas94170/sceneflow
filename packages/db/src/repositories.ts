@@ -220,6 +220,32 @@ export async function deleteCharacterForWorkspace(db: DrizzleDb, characterId: st
   return deleted ?? null;
 }
 
+export async function updateCharacterAssets(
+  db: DrizzleDb,
+  input: {
+    characterId: string;
+    workspaceId: string;
+    baseImageUrl?: string;
+    voiceProviderConfig?: Record<string, unknown>;
+  },
+) {
+  const patch: Partial<{ baseImageUrl: string; voiceProviderConfig: Record<string, unknown> }> = {};
+  if (input.baseImageUrl !== undefined) patch.baseImageUrl = input.baseImageUrl;
+  if (input.voiceProviderConfig !== undefined) patch.voiceProviderConfig = input.voiceProviderConfig;
+
+  const [updated] = await db
+    .update(schema.libraryCharacters)
+    .set(patch)
+    .where(
+      and(
+        eq(schema.libraryCharacters.id, input.characterId),
+        eq(schema.libraryCharacters.workspaceId, input.workspaceId),
+      ),
+    )
+    .returning();
+  return updated ?? null;
+}
+
 export interface BrandKitConfig {
   primaryColor: string;
   accentColor: string;

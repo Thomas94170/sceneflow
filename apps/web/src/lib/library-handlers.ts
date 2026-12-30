@@ -6,6 +6,7 @@ import {
   getWorkspaceById,
   isWorkspaceMember,
   listCharactersByWorkspace,
+  updateCharacterAssets,
   type DrizzleDb,
 } from "@sceneflow/db";
 import {
@@ -84,13 +85,28 @@ export async function handleListCharacters(req: Request, deps: LibraryDeps = {})
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const characters = (await listCharactersByWorkspace(db, workspaceId)).map((c) => ({
-      ...c,
-      baseImageUrl: refreshR2SignedUrlIfNeeded(c.baseImageUrl),
-      referenceVideoUrl: c.referenceVideoUrl
-        ? refreshR2SignedUrlIfNeeded(c.referenceVideoUrl)
-        : null,
-    }));
+    const characters = (await listCharactersByWorkspace(db, workspaceId)).map((c) => {
+      const vc = (c.voiceProviderConfig ?? {}) as Record<string, unknown>;
+      return {
+        ...c,
+        baseImageUrl: refreshR2SignedUrlIfNeeded(c.baseImageUrl),
+        referenceVideoUrl: c.referenceVideoUrl
+          ? refreshR2SignedUrlIfNeeded(c.referenceVideoUrl)
+          : null,
+        extractedVoiceRefUrl: c.extractedVoiceRefUrl
+          ? refreshR2SignedUrlIfNeeded(c.extractedVoiceRefUrl)
+          : null,
+        voiceProviderConfig: {
+          ...vc,
+          ...(typeof vc.previewAudioUrl === "string"
+            ? { previewAudioUrl: refreshR2SignedUrlIfNeeded(vc.previewAudioUrl) }
+            : {}),
+          ...(typeof vc.generatedAvatarUrl === "string"
+            ? { generatedAvatarUrl: refreshR2SignedUrlIfNeeded(vc.generatedAvatarUrl) }
+            : {}),
+        },
+      };
+    });
     return NextResponse.json({ characters }, { status: 200 });
   } catch (err) {
     return NextResponse.json(
@@ -130,6 +146,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
       voiceTone?: VoiceToneDirective;
       bgColor?: string;
       frameSec?: number;
+      generateAvatarVideo?: boolean;
     };
 
     const avatarType = body.avatarType ?? "synthetic_photo";
@@ -421,6 +438,7 @@ export async function handleCreateCharacter(req: Request, deps: LibraryDeps = {}
     let generatedAvatarUrl: string | undefined;
     let avatarWarning: string | undefined;
     if (
+      body.generateAvatarVideo === true &&
       avatarType === "video_twin" &&
       process.env.HEYGEN_API_KEY &&
       portraitImageUrl &&
@@ -524,6 +542,201 @@ export async function handleDeleteCharacter(req: Request, characterId: string, d
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to delete character" },
+      { status: 500 },
+    );
+  }
+}
+
+export async function handleUpdateCharacterPreview(
+  req: Request,
+  characterId: string,
+  deps: LibraryDeps = {},
+) {
+  try {
+    const body = (await req.json()) as {
+      workspaceId?: string;
+      userId?: string;
+      action?: "portrait" | "voice" | "heygen_video";
+      bgColor?: string;
+      frameSec?: number;
+      language?: string;
+      voiceTone?: VoiceToneDirective;
+      previewScript?: string;
+    };
+    const userId = body.userId ?? req.headers.get("x-user-id");
+    if (
+      !body.workspaceId ||
+      !userId ||
+      !body.action ||
+      !isValidUuid(body.workspaceId) ||
+      !isValidUuid(characterId)
+    ) {
+      return NextResponse.json(
+        { error: "Valid workspaceId, userId, characterId, and action are required" },
+        { status: 400 },
+      );
+    }
+
+    const db = deps.db ?? (await getRuntimeDb());
+    const allowed = await isWorkspaceMember(db, body.workspaceId, userId);
+    if (!allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const list = await listCharactersByWorkspace(db, body.workspaceId);
+    const char = list.find((c) => c.id === characterId);
+    if (!char) {
+      return NextResponse.json({ error: "Character not found" }, { status: 404 });
+    }
+
+    const router = deps.router ?? createDefaultProviderRouter();
+    const retryOpts = { maxAttempts: 3, backoffMs: deps.retryBackoffMs ?? 0 };
+    const prevConfig = (char.voiceProviderConfig ?? {}) as Record<string, unknown>;
+
+    if (body.action === "portrait") {
+      const sourceVideo = char.referenceVideoUrl;
+      if (!sourceVideo) {
+        return NextResponse.json(
+          { error: "No calibration video found for portrait extraction" },
+          { status: 400 },
+        );
+      }
+      const freshVideoUrl = refreshR2SignedUrlIfNeeded(sourceVideo);
+      const frame = await extractModalFrame(
+        {
+          videoUrl: freshVideoUrl,
+          frameSec: typeof body.frameSec === "number" ? body.frameSec : 1.0,
+          bgColor: body.bgColor?.trim() || undefined,
+        },
+        { backoffMs: deps.retryBackoffMs ?? 0 },
+      );
+      if (!frame?.imageUrl) {
+        return NextResponse.json({ error: "Portrait extraction failed" }, { status: 502 });
+      }
+      const updated = await updateCharacterAssets(db, {
+        characterId,
+        workspaceId: body.workspaceId,
+        baseImageUrl: frame.imageUrl,
+      });
+      return NextResponse.json({ character: updated }, { status: 200 });
+    }
+
+    if (body.action === "voice") {
+      const targetLang = body.language ?? String(prevConfig.language ?? "en");
+      let textToSpeak =
+        body.previewScript?.trim() || buildLocalizedVoiceGreeting(char.name, targetLang);
+
+      if (body.previewScript?.trim() && (process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY)) {
+        try {
+          const openaiKey = process.env.OPENAI_API_KEY ?? "";
+          const openrouterKey = process.env.OPENROUTER_API_KEY ?? "";
+          const endpoint = openaiKey
+            ? "https://api.openai.com/v1/chat/completions"
+            : "https://openrouter.ai/api/v1/chat/completions";
+          const apiKey = openaiKey || openrouterKey;
+          const model = openaiKey ? "gpt-4o-mini" : "openai/gpt-4o-mini";
+          const trRes = await fetch(endpoint, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model,
+              temperature: 0.2,
+              messages: [
+                {
+                  role: "system",
+                  content: `Translate the user's short spoken phrase naturally into language code "${targetLang}". Return ONLY the translated text, nothing else.`,
+                },
+                { role: "user", content: textToSpeak },
+              ],
+            }),
+          });
+          if (trRes.ok) {
+            const trData = (await trRes.json()) as {
+              choices?: Array<{ message?: { content?: string } }>;
+            };
+            const translated = trData.choices?.[0]?.message?.content?.trim();
+            if (translated) textToSpeak = translated;
+          }
+        } catch {
+          // Keep original text if translation fails.
+        }
+      }
+
+      const isCloned = Boolean(prevConfig.clonedVoice && prevConfig.providerId);
+      const voiceProvider = router.getVoiceProvider(isCloned ? "premium" : "open_source");
+      const voiceSettings = resolveElevenLabsVoiceSettings(body.voiceTone ?? "natural");
+      const voiceRes = await withBoundedRetry(
+        () =>
+          voiceProvider.synthesize({
+            text: textToSpeak,
+            language: targetLang,
+            voiceRefUrl: isCloned ? String(prevConfig.providerId) : char.extractedVoiceRefUrl ?? undefined,
+            voiceSettings,
+          }),
+        retryOpts,
+      );
+
+      let publicAudioUrl = voiceRes.audioUrl;
+      if (publicAudioUrl.startsWith("data:")) {
+        try {
+          publicAudioUrl = await uploadDataUrlToR2(
+            publicAudioUrl,
+            `renders/audio/preview-${Date.now()}.mp3`,
+          );
+        } catch {
+          // Keep data URL fallback.
+        }
+      }
+
+      const nextConfig = {
+        ...prevConfig,
+        language: targetLang,
+        previewAudioUrl: publicAudioUrl,
+      };
+      const updated = await updateCharacterAssets(db, {
+        characterId,
+        workspaceId: body.workspaceId,
+        voiceProviderConfig: nextConfig,
+      });
+      return NextResponse.json({ character: updated }, { status: 200 });
+    }
+
+    // action === "heygen_video"
+    const portraitUrl = refreshR2SignedUrlIfNeeded(char.baseImageUrl);
+    const audioUrl = refreshR2SignedUrlIfNeeded(String(prevConfig.previewAudioUrl ?? ""));
+    if (!portraitUrl || !/^https?:\/\//i.test(audioUrl) || audioUrl.includes("sceneflow.local")) {
+      return NextResponse.json(
+        { error: "A valid portrait image and synthesized audio URL are required before HeyGen generation" },
+        { status: 400 },
+      );
+    }
+
+    const heygen = router.getAvatarProvider("premium");
+    const rendered = await heygen.renderTalkingHead({
+      characterBaseImageUrl: portraitUrl,
+      audioUrl,
+      targetDurationSec: 5,
+    });
+    if (!rendered.videoUrl || rendered.videoUrl.includes("sceneflow.local")) {
+      return NextResponse.json(
+        { error: "HeyGen did not return a playable video URL" },
+        { status: 502 },
+      );
+    }
+
+    const nextConfig = {
+      ...prevConfig,
+      generatedAvatarUrl: rendered.videoUrl,
+    };
+    const updated = await updateCharacterAssets(db, {
+      characterId,
+      workspaceId: body.workspaceId,
+      voiceProviderConfig: nextConfig,
+    });
+    return NextResponse.json({ character: updated }, { status: 200 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update character preview" },
       { status: 500 },
     );
   }

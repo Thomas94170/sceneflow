@@ -72,6 +72,7 @@ export default function LibraryCharactersPage() {
   const [bgColor, setBgColor] = useState("");
   const [frameSec, setFrameSec] = useState(1);
   const [brandPrimaryColor, setBrandPrimaryColor] = useState("#6366f1");
+  const [cardBusyId, setCardBusyId] = useState<string | null>(null);
   const [cardApprovals, setCardApprovals] = useState<
     Record<string, { voiceApproved: boolean; avatarApproved: boolean }>
   >({});
@@ -951,14 +952,12 @@ export default function LibraryCharactersPage() {
               }}
             >
               <div style={{ position: "relative", aspectRatio: "9 / 12", background: "#18181b" }}>
-                {c.avatarType === "video_twin" &&
-                (c.voiceProviderConfig?.generatedAvatarUrl || c.referenceVideoUrl) ? (
+                {c.avatarType === "video_twin" && c.voiceProviderConfig?.generatedAvatarUrl ? (
                   <video
-                    src={c.voiceProviderConfig?.generatedAvatarUrl || c.referenceVideoUrl!}
+                    src={c.voiceProviderConfig.generatedAvatarUrl}
                     controls
                     autoPlay
                     loop
-                    muted
                     playsInline
                     preload="metadata"
                     style={{
@@ -979,6 +978,25 @@ export default function LibraryCharactersPage() {
                       display: "block",
                     }}
                   />
+                )}
+                {c.avatarType === "video_twin" && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      top: 10,
+                      right: 10,
+                      fontSize: 10,
+                      padding: "3px 8px",
+                      borderRadius: 999,
+                      background: c.voiceProviderConfig?.generatedAvatarUrl
+                        ? "rgba(6, 78, 59, 0.9)"
+                        : "rgba(24, 24, 27, 0.85)",
+                      color: c.voiceProviderConfig?.generatedAvatarUrl ? "#34d399" : "#e4e4e7",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {c.voiceProviderConfig?.generatedAvatarUrl ? "✨ HeyGen IA" : "🖼 Portrait (0 crédit HeyGen)"}
+                  </span>
                 )}
                 {c.consentStatus !== "verified" && (
                   <span
@@ -1034,6 +1052,170 @@ export default function LibraryCharactersPage() {
                       />
                     </div>
                   )}
+
+                {c.avatarType === "video_twin" && (
+                  <div style={{ display: "grid", gap: 6, padding: "8px 0", borderTop: "1px solid #27272a" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                      <select
+                        aria-label="Fond de l'avatar"
+                        disabled={cardBusyId === c.id}
+                        defaultValue=""
+                        onChange={async (e) => {
+                          if (!selected) return;
+                          const nextBg = e.target.value;
+                          setCardBusyId(c.id);
+                          setStatus(null);
+                          try {
+                            const res = await fetch(
+                              `/api/library/characters/${encodeURIComponent(c.id)}/preview`,
+                              {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  workspaceId: selected.workspaceId,
+                                  userId: selected.userId,
+                                  action: "portrait",
+                                  bgColor: nextBg || undefined,
+                                  frameSec,
+                                }),
+                              },
+                            );
+                            const d = (await res.json()) as { character?: CharacterItem; error?: string };
+                            if (res.ok && d.character) {
+                              setCharacters((prev) =>
+                                prev.map((item) => (item.id === c.id ? d.character! : item)),
+                              );
+                              setStatus({ type: "ok", text: "Fond du portrait mis à jour (0 crédit HeyGen)." });
+                            } else {
+                              setStatus({ type: "error", text: d.error ?? "Échec mise à jour fond." });
+                            }
+                          } finally {
+                            setCardBusyId(null);
+                          }
+                        }}
+                        style={{
+                          padding: 6,
+                          borderRadius: 6,
+                          border: "1px solid #27272a",
+                          background: "#09090b",
+                          color: "#e4e4e7",
+                          fontSize: 11,
+                        }}
+                      >
+                        <option value="">Fond : Original</option>
+                        <option value="#ffffff">Fond : Blanc</option>
+                        <option value="#0c0c10">Fond : Sombre</option>
+                        <option value={brandPrimaryColor}>Fond : Brand Kit</option>
+                      </select>
+
+                      <select
+                        aria-label="Langue de la voix"
+                        disabled={cardBusyId === c.id}
+                        value={c.voiceProviderConfig?.language ?? "en"}
+                        onChange={async (e) => {
+                          if (!selected) return;
+                          const nextLang = e.target.value;
+                          setCardBusyId(c.id);
+                          setStatus(null);
+                          try {
+                            const res = await fetch(
+                              `/api/library/characters/${encodeURIComponent(c.id)}/preview`,
+                              {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  workspaceId: selected.workspaceId,
+                                  userId: selected.userId,
+                                  action: "voice",
+                                  language: nextLang,
+                                  voiceTone,
+                                  previewScript: previewScript.trim() || undefined,
+                                }),
+                              },
+                            );
+                            const d = (await res.json()) as { character?: CharacterItem; error?: string };
+                            if (res.ok && d.character) {
+                              setCharacters((prev) =>
+                                prev.map((item) => (item.id === c.id ? d.character! : item)),
+                              );
+                              setStatus({ type: "ok", text: `Voix régénérée en ${nextLang.toUpperCase()} (0 crédit HeyGen).` });
+                            } else {
+                              setStatus({ type: "error", text: d.error ?? "Échec régénération voix." });
+                            }
+                          } finally {
+                            setCardBusyId(null);
+                          }
+                        }}
+                        style={{
+                          padding: 6,
+                          borderRadius: 6,
+                          border: "1px solid #27272a",
+                          background: "#09090b",
+                          color: "#e4e4e7",
+                          fontSize: 11,
+                        }}
+                      >
+                        <option value="fr">Langue : FR</option>
+                        <option value="en">Langue : EN</option>
+                        <option value="zh">Langue : ZH</option>
+                        <option value="es">Langue : ES</option>
+                        <option value="ar">Langue : AR</option>
+                        <option value="de">Langue : DE</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={cardBusyId === c.id}
+                      onClick={async () => {
+                        if (!selected) return;
+                        setCardBusyId(c.id);
+                        setStatus(null);
+                        try {
+                          const res = await fetch(
+                            `/api/library/characters/${encodeURIComponent(c.id)}/preview`,
+                            {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                workspaceId: selected.workspaceId,
+                                userId: selected.userId,
+                                action: "heygen_video",
+                              }),
+                            },
+                          );
+                          const d = (await res.json()) as { character?: CharacterItem; error?: string };
+                          if (res.ok && d.character) {
+                            setCharacters((prev) =>
+                              prev.map((item) => (item.id === c.id ? d.character! : item)),
+                            );
+                            setStatus({ type: "ok", text: "Vidéo Avatar HeyGen générée !" });
+                          } else {
+                            setStatus({ type: "error", text: d.error ?? "Échec génération HeyGen." });
+                          }
+                        } finally {
+                          setCardBusyId(null);
+                        }
+                      }}
+                      style={{
+                        padding: "7px 10px",
+                        borderRadius: 8,
+                        border: "1px solid #6366f1",
+                        background: cardBusyId === c.id ? "#27272a" : "#1e1b4b",
+                        color: "#e0e7ff",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: cardBusyId === c.id ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {cardBusyId === c.id
+                        ? "Traitement en cours..."
+                        : c.voiceProviderConfig?.generatedAvatarUrl
+                          ? "↻ Régénérer la vidéo Avatar (HeyGen)"
+                          : "✨ Générer la vidéo Avatar (HeyGen)"}
+                    </button>
+                  </div>
+                )}
 
                 {c.avatarType === "video_twin" && (
                   <div style={{ display: "flex", gap: 6 }}>

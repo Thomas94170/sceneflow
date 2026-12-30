@@ -208,33 +208,66 @@ export class HttpHeyGenAvatarProvider implements AvatarProvider {
       );
       const avatarData = (await avatarRes.json().catch(() => ({}))) as {
         id?: string;
-        data?: { id?: string; avatar_id?: string };
+        data?: {
+          id?: string;
+          avatar_id?: string;
+          avatar_item?: { id?: string };
+          avatar_group?: { id?: string };
+        };
       };
-      const createdId = avatarData.id ?? avatarData.data?.id ?? avatarData.data?.avatar_id;
+      const createdId =
+        avatarData.id ??
+        avatarData.data?.avatar_item?.id ??
+        avatarData.data?.avatar_group?.id ??
+        avatarData.data?.id ??
+        avatarData.data?.avatar_id;
       if (createdId) {
         avatarId = createdId;
       }
     }
 
-    // 2. Start HeyGen v3 video generation
-    const res = await fetchWithBoundedRetry(
-      "https://api.heygen.com/v3/videos",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Api-Key": apiKey,
+    // 2. Start HeyGen v3 video generation (allow brief propagation delay after /v3/avatars)
+    const videoBody = JSON.stringify({
+      type: "avatar",
+      avatar_id: avatarId,
+      audio_url: input.audioUrl,
+      resolution: "720p",
+      aspect_ratio: "9:16",
+    });
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (attempt > 0 && this.opts.backoffMs !== 0) {
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      const candidate = await fetchWithBoundedRetry(
+        "https://api.heygen.com/v3/videos",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Api-Key": apiKey,
+          },
+          body: videoBody,
         },
-        body: JSON.stringify({
-          type: "avatar",
-          avatar_id: avatarId,
-          audio_url: input.audioUrl,
-          resolution: "720p",
-          aspect_ratio: "9:16",
-        }),
-      },
-      { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
-    );
+        { fetchFn: this.opts.fetchFn, backoffMs: this.opts.backoffMs },
+      ).catch((err) => {
+        if (
+          attempt < 5 &&
+          err instanceof Error &&
+          (err.message.includes("404") || err.message.includes("409"))
+        ) {
+          return null;
+        }
+        throw err;
+      });
+      if (candidate) {
+        res = candidate;
+        break;
+      }
+    }
+    if (!res) {
+      throw new Error("HeyGen /v3/videos failed after avatar propagation retries");
+    }
 
     const data = (await res.json().catch(() => ({}))) as {
       id?: string;
